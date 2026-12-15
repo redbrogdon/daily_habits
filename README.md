@@ -1,0 +1,83 @@
+# Daily Habits
+
+**Daily Habits** is an offline-first, multi-platform Flutter application for tracking daily routines (such as eating a healthy breakfast or taking daily medication). All habit definitions, completion history, skip records, and reminder schedules stay strictly on-device with zero remote backend or account required.
+
+## Features
+
+- **Fast Daily Check-Ins & Skip Today:** One-tap completion and skip toggles on the Today screen with atomic undo, calm muted styling for skipped habits, and automatic midnight rollover.
+- **Persistent Vibrating Reminders & 30-Minute Snooze (Android & iOS):**
+  - **Android:** Native Kotlin self-chaining `AlarmManager` engine using a high-importance double-pulse vibrating channel (`daily_habits_reminders_v2`) with at most 1 pending alarm per habit. Re-nudges every 5 minutes until marked **Done**, **Skipped**, **Snooze**d (30-minute pause before resuming), or local midnight (`00:00`). Supports Android exact alarms with graceful inexact fallback (`setAndAllowWhileIdle`).
+  - **iOS:** Bounded 64-notification scheduler with `"Done"`, `"Skipped"`, and `"Snooze"` notification actions.
+  - **Web & macOS:** Reminder UI is automatically hidden on unsupported desktop/web platforms.
+- **Custom Icons & Nordic Calm Colors:** 12 curated icons and 10 WCAG 2.1 AA-verified Light/Dark palettes built on the **Nordic Calm** design system.
+- **Streaks & Editable History:** Current and longest streaks, 7-day rolling strips, and Monday-first monthly calendars supporting past-day edits.
+- **Hardened Local Persistence:** Versioned JSON envelopes (`SharedPreferencesAsync`) with monthly completion shards, size bounds, and fail-closed corruption recovery.
+
+## Repository Layout
+
+```text
+.
+├── apps/
+│   └── mobile/          # Flutter client (Android, iOS, macOS, Web)
+└── docs/
+    ├── design-system.md # Nordic Calm tokens, WCAG contrast & widget catalog
+    ├── PROGRESS.md      # Completed milestones and roadmap
+    └── specs/           # UX and technical specs for each feature
+```
+
+## Getting Started
+
+### Prerequisites
+
+- Flutter SDK (Dart `^3.14.0`, `material_ui ^1.12.0`)
+- Xcode (for iOS / macOS builds) and/or Android SDK + `adb` (for Android builds)
+
+### Setup & Run Locally
+
+```bash
+cd apps/mobile
+cp config/dev.example.json config/dev.json
+flutter pub get
+
+# Run on a connected device or simulator
+flutter run --dart-define-from-file=config/dev.json
+
+# Or run on desktop / web
+flutter run -d macos --dart-define-from-file=config/dev.json
+flutter run -d chrome --dart-define-from-file=config/dev.json
+```
+
+> **iOS Physical Devices:** The Xcode project intentionally omits a hardcoded `DEVELOPMENT_TEAM`. Select your own Apple Developer Team in Xcode (*Runner → Signing & Capabilities → Team*) before running on a physical iPhone (iOS Simulator works without signing).
+
+### Installing an In-Place Android Release Build
+
+To upgrade an existing Android install without wiping local habit data, build a release APK and install with `adb install -r` (avoid `flutter install`, which uninstalls first):
+
+```bash
+cd apps/mobile
+flutter build apk --release --dart-define-from-file=config/dev.json
+adb -s <device-id> install -r build/app/outputs/flutter-apk/app-release.apk
+```
+
+## Verification & Testing
+
+From `apps/mobile/`:
+
+```bash
+dart format --output=none --set-exit-if-changed .
+flutter analyze --fatal-warnings
+flutter test
+flutter build web --no-pub
+```
+
+## Architecture & Documentation
+
+Daily Habits uses a layered MVVM architecture (`ChangeNotifier` / `ValueNotifier`, `Command0` / `Command1`, `Result<T>`, `go_router`) with pure-Dart domain logic (`StreakCalculator`, `ReminderScheduleEngine`, `HabitValidator`) and stateful `Fake*` + `package:checks` tests.
+
+- [Design System & Component Catalog](docs/design-system.md) — `Nordic Calm` tokens, Light/Dark WCAG 2.1 AA contrast table, reusable `lib/ui/core/ui/` widgets, and launcher/notification icons.
+- [Project Progress Ledger](docs/PROGRESS.md) — Milestone history (`M0`–`M7`) and future roadmap.
+- **Feature Specifications:**
+  - [Daily Habits MVP](docs/specs/daily-habits-mvp/ux.md) ([Technical Contract](docs/specs/daily-habits-mvp/contract.md))
+  - [Habit Icons & Colors](docs/specs/habit-icons-colors/ux.md) ([Technical Contract](docs/specs/habit-icons-colors/contract.md))
+  - [Habit Skip Today](docs/specs/habit-skip-today/ux.md) ([Technical Contract](docs/specs/habit-skip-today/contract.md))
+  - [Smart Reminder Nudges](docs/specs/smart-reminder-nudges/ux.md) ([Technical Contract](docs/specs/smart-reminder-nudges/contract.md))

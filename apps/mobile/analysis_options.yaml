@@ -1,0 +1,51 @@
+# Flutter & Dart Static Analysis Configuration
+# Posture: Balanced + Strict-Types (Two-Speed Linter Discipline)
+
+include: package:flutter_lints/flutter.yaml
+
+formatter:
+  page_width: 80
+
+analyzer:
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+  exclude:
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - "lib/firebase_options.dart"
+    - build/**
+    - android/**
+    - ios/**
+    - web/**
+    - macos/**
+  errors:
+    # Two-speed gate: surfaced as non-blocking warnings during exploratory `dart analyze`,
+    # and enforced as hard failures at pre-merge (Gate 3) & CI via `dart analyze --fatal-warnings`.
+    avoid_dynamic_calls: warning
+    cancel_subscriptions: warning
+    close_sinks: warning
+    public_member_api_docs: warning
+    unawaited_futures: warning
+
+linter:
+  rules:
+    # --- Documentation & API Clarity ---
+    public_member_api_docs: true
+    always_declare_return_types: true
+    avoid_positional_boolean_parameters: true
+
+    # --- Async & Resource Safety ---
+    avoid_dynamic_calls: true
+    cancel_subscriptions: true
+    close_sinks: true
+    unawaited_futures: true
+
+    # --- Readability & Consistency ---
+    directives_ordering: true
+    prefer_final_fields: true
+    prefer_final_in_for_each: true
+    prefer_final_locals: true
+    prefer_single_quotes: true
+    use_super_parameters: true
