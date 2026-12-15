@@ -9,10 +9,8 @@ import '../../../domain/models/habit_today_status.dart';
 import '../../../domain/models/local_date.dart';
 import '../../../utils/result.dart';
 import '../../core/themes/design_tokens.dart';
-import '../../core/themes/habit_appearance_tokens.dart';
 import '../../core/ui/app_feedback_states.dart';
 import '../../core/ui/app_habit_appearance.dart';
-import '../../core/ui/app_inputs.dart';
 import '../../core/ui/app_surfaces.dart';
 import '../../shared/habit_calendar_widgets.dart';
 import '../../shared/habit_checkin_toggle.dart';
@@ -20,8 +18,9 @@ import '../../shared/habit_formatters.dart';
 import '../../shared/storage_recovery_view.dart';
 import '../view_models/history_view_model.dart';
 
-/// History & Streaks (`/history`) screen with 7-day quick strip, Monday-first
-/// monthly calendar, and retroactive Selected Day Summary panel.
+/// History & Streaks (`/history`) screen presenting the aggregate all-habits
+/// 7-day quick strip, Monday-first monthly calendar, and retroactive Selected
+/// Day Summary panel.
 final class const HistoryScreen({
   /// ViewModel supplying History metrics, calendar navigation, and day edits.
   required final HistoryViewModel viewModel,
@@ -300,27 +299,10 @@ final class const _HistoryCalendarColumn({
   @override
   Widget build(BuildContext context) {
     final AppDesignTokens tokens = AppDesignTokens.of(context);
-    final List<AppChoiceOption<String?>> scopeOptions =
-        <AppChoiceOption<String?>>[
-          const AppChoiceOption<String?>(value: null, label: 'All habits'),
-          for (final Habit habit in viewModel.activeHabits)
-            AppChoiceOption<String?>(
-              value: habit.id,
-              label: habit.title,
-              icon: habit.icon.iconData,
-            ),
-        ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        AppChoiceChips<String?>(
-          semanticGroupLabel: 'Filter history by habit',
-          selectedValue: viewModel.selectedHabitId,
-          onSelected: viewModel.selectHabit,
-          options: scopeOptions,
-        ),
-        SizedBox(height: tokens.spacingUnit * 2),
         _HistoryMetricsStrip(
           sevenDayRatePercent: viewModel.sevenDayRatePercent,
           bestStreakDays: viewModel.bestStreakDays,
@@ -330,7 +312,6 @@ final class const _HistoryCalendarColumn({
         HabitSevenDayStripCard(
           today: viewModel.today,
           selectedDate: viewModel.selectedDate,
-          habit: viewModel.selectedHabit,
           allActiveHabits: viewModel.activeHabits,
           completionsByDate: viewModel.snapshot.completionsByDate,
           skippedTodayHabitIds: viewModel.snapshot.skippedHabitIdsOn(
@@ -344,7 +325,6 @@ final class const _HistoryCalendarColumn({
           displayedMonth: viewModel.displayedMonth,
           today: viewModel.today,
           selectedDate: viewModel.selectedDate,
-          habit: viewModel.selectedHabit,
           allActiveHabits: viewModel.activeHabits,
           completionsByDate: viewModel.snapshot.completionsByDate,
           skippedTodayHabitIds: viewModel.snapshot.skippedHabitIdsOn(

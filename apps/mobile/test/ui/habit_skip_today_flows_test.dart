@@ -337,18 +337,8 @@ void main() {
             .evaluate(),
       ).isNotEmpty;
 
-      // Filter to single habit h1 -> renders 'today, missed' (zero Skipped text).
-      historyVm.selectHabit('h1');
-      await tester.pumpAndSettle();
-      check(find.textContaining('Skipped').evaluate()).isEmpty;
-      check(
-        find
-            .bySemanticsLabel('Monday, June 15, today, missed, selected')
-            .evaluate(),
-      ).isNotEmpty;
-
-      // Tap today's check-in toggle in Day Summary -> marks Done (clears skip)
-      // and Undo restores skipped -> missed!
+      // Tap today's check-in toggle for 'Morning walk' in Day Summary -> marks
+      // Done (clears skip) and Undo restores skipped -> missed on HabitDetail!
       final Finder daySummaryToggle = find.bySemanticsLabel(
         "Mark 'Morning walk' as done for Monday, June 15",
       );
@@ -358,6 +348,15 @@ void main() {
           .isNotEmpty;
       check(repository.snapshot.value.statusOn('h1', _monday))
           .equals(HabitTodayStatus.completed);
+      // Since h1 is now completed and h2 is skipped, aggregate today is no
+      // longer all-missed (0 of 2 -> 1 of 2 completed).
+      check(
+        find
+            .bySemanticsLabel(
+              'Monday, June 15, today, 1 of 2 completed, selected',
+            )
+            .evaluate(),
+      ).isNotEmpty;
 
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
@@ -365,7 +364,9 @@ void main() {
           .equals(HabitTodayStatus.skipped);
       check(
         find
-            .bySemanticsLabel('Monday, June 15, today, missed, selected')
+            .bySemanticsLabel(
+              'Monday, June 15, today, 0 of 2 completed, missed, selected',
+            )
             .evaluate(),
       ).isNotEmpty;
 
