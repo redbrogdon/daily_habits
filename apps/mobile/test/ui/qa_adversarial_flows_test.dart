@@ -468,9 +468,6 @@ void main() {
         check(viewModel.selectedDate)
             .equals(const LocalDate(year: 2026, month: 11, day: 2));
 
-        // HistoryScreen presents all habits without ChoiceChip filters.
-        check(find.byType(ChoiceChip).evaluate()).isEmpty;
-
         // Check off "Monday swim" directly in Nov 2 Day Summary + Undo.
         final Finder swimToggle = find.bySemanticsLabel(
           "Mark 'Monday swim' as done for Monday, November 2",

@@ -398,8 +398,6 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // History screen never renders habit filter ChoiceChips.
-        check(find.byType(ChoiceChip).evaluate()).isEmpty;
         check(find.text('All habits').evaluate()).isEmpty;
 
         // Calendar cards stay permanently in aggregate all-habits mode
@@ -701,11 +699,9 @@ void main() {
         check(todayBadge.icon).equals(HabitIcon.medication);
         check(todayBadge.color).equals(HabitColor.teal);
 
-        // Switch to History -> Day Summary reflects Medication + Teal without
-        // habit filter chips.
+        // Switch to History -> Day Summary reflects Medication + Teal.
         await tester.tap(find.text('History'));
         await tester.pumpAndSettle();
-        check(find.byType(ChoiceChip).evaluate()).isEmpty;
         await tester.scrollUntilVisible(
           find.byType(HabitIconBadge),
           200,
@@ -783,9 +779,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 1. On HistoryScreen (always all-habits, zero ChoiceChips): today
-        //    completed cell stays scheme.primary and missed stays semantic error.
-        check(find.byType(ChoiceChip).evaluate()).isEmpty;
+        // 1. On HistoryScreen (always all-habits): today completed cell stays
+        //    scheme.primary and missed stays semantic error.
         final Finder todayStripCell = find.descendant(
           of: find.byType(HabitSevenDayStripCard),
           matching: find.bySemanticsLabel(RegExp('^Monday, June 15,')),

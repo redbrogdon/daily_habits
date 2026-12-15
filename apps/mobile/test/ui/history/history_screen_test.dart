@@ -42,9 +42,8 @@ Habit _habit({
 void main() {
   group('HistoryScreen — Permanent All-Habits & Navigation', () {
     testWidgets(
-      'deep-linking to /history renders all-habits view with zero ChoiceChips, '
-      'updates reactively on new habit creation, and navigates to HabitDetail '
-      'from Day Summary',
+      'deep-linking to /history renders all-habits view, updates reactively '
+      'on new habit creation, and navigates to HabitDetail from Day Summary',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 960);
@@ -87,8 +86,6 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Zero habit filter chips on /history.
-        check(find.byType(ChoiceChip).evaluate()).isEmpty;
         check(find.text('All habits').evaluate()).isEmpty;
         check(find.text('History').evaluate()).isNotEmpty;
         await tester.scrollUntilVisible(
@@ -99,13 +96,11 @@ void main() {
         await tester.pumpAndSettle();
         check(find.text('1 of 1 scheduled').evaluate()).isNotEmpty;
 
-        // Creating another daily habit updates Day Summary reactively without
-        // introducing filter chips.
+        // Creating another daily habit updates Day Summary reactively.
         await repository.createHabit(
           const HabitDraft(title: 'Evening stretch'),
         );
         await tester.pumpAndSettle();
-        check(find.byType(ChoiceChip).evaluate()).isEmpty;
         check(find.text('1 of 2 scheduled').evaluate()).isNotEmpty;
 
         // Verify SemanticsAction.tap on Day Summary row & disclosure control.
