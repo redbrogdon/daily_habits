@@ -339,7 +339,7 @@ void main() {
 
     testWidgets('HistoryScreen renders empty state, Monday-first Sunday-start alignment, '
         'taps past calendar cells directly, ignores future cells, and supports '
-        'habit scope filter & Undo', (WidgetTester tester) async {
+        'all-habits Day Summary check-in & Undo', (WidgetTester tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(390, 844);
       addTearDown(() {
@@ -468,17 +468,10 @@ void main() {
         check(viewModel.selectedDate)
             .equals(const LocalDate(year: 2026, month: 11, day: 2));
 
-        // Scope filter to single habit ("Monday swim") and check off Nov 2 + Undo.
-        final Finder mondaySwimChip = find.widgetWithText(
-          ChoiceChip,
-          'Monday swim',
-        );
-        await tester.ensureVisible(mondaySwimChip);
-        await tester.pumpAndSettle();
-        await tester.tap(mondaySwimChip);
-        await tester.pumpAndSettle();
-        check(viewModel.selectedHabitId).equals('h2');
+        // HistoryScreen presents all habits without ChoiceChip filters.
+        check(find.byType(ChoiceChip).evaluate()).isEmpty;
 
+        // Check off "Monday swim" directly in Nov 2 Day Summary + Undo.
         final Finder swimToggle = find.bySemanticsLabel(
           "Mark 'Monday swim' as done for Monday, November 2",
         );

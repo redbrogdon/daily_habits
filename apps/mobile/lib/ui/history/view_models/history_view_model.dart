@@ -12,7 +12,8 @@ import '../../../domain/models/local_date.dart';
 import '../../../utils/command.dart';
 import '../../../utils/result.dart';
 
-/// ViewModel powering the History & Streaks (`/history`) screen.
+/// ViewModel powering the aggregate all-habits History & Streaks (`/history`)
+/// screen.
 final class HistoryViewModel extends ChangeNotifier {
   /// Creates a [HistoryViewModel] observing [_habitRepository].
   HistoryViewModel({
@@ -47,7 +48,6 @@ final class HistoryViewModel extends ChangeNotifier {
   late LocalDate _selectedDate;
   late int _displayedYear;
   late int _displayedMonth;
-  String? _selectedHabitId;
   bool _otherHabitsExpanded = false;
   bool _disposed = false;
 
@@ -62,9 +62,6 @@ final class HistoryViewModel extends ChangeNotifier {
 
   /// Calendar month (`1..12`) currently displayed in the monthly grid.
   int get displayedMonth => _displayedMonth;
-
-  /// Selected active habit ID scope, or `null` for `"All habits"`.
-  String? get selectedHabitId => _selectedHabitId;
 
   /// Whether `"Other active habits"` is expanded in Day Summary.
   bool get otherHabitsExpanded => _otherHabitsExpanded;
@@ -85,37 +82,19 @@ final class HistoryViewModel extends ChangeNotifier {
   /// Active habits ordered by `sortOrder`.
   List<Habit> get activeHabits => snapshot.activeHabits;
 
-  /// Currently scoped [Habit], or `null` when viewing `"All habits"`.
-  Habit? get selectedHabit {
-    final String? id = _selectedHabitId;
-    if (id == null) {
-      return null;
-    }
-    final Habit? habit = snapshot.habitById(id);
-    if (habit == null || habit.isArchived) {
-      return null;
-    }
-    return habit;
-  }
-
-  /// Habits included in the current scope (`[selectedHabit]` or [activeHabits]).
-  List<Habit> get scopedHabits {
-    final Habit? single = selectedHabit;
-    return single == null ? activeHabits : <Habit>[single];
-  }
-
-  /// 7-day completion percentage (`0..100`), or `null` when 0 scheduled.
+  /// 7-day completion percentage (`0..100`) across [activeHabits], or `null`
+  /// when 0 scheduled.
   int? get sevenDayRatePercent => StreakCalculator.computeWindowCompletionRate(
-    habits: scopedHabits,
+    habits: activeHabits,
     completionsByDate: snapshot.completionsByDate,
     today: _today,
     days: 7,
   );
 
-  /// Highest best streak in the current scope (`>= 0`).
+  /// Highest best streak across [activeHabits] (`>= 0`).
   int get bestStreakDays {
     int best = 0;
-    for (final Habit habit in scopedHabits) {
+    for (final Habit habit in activeHabits) {
       final int habitBest = StreakCalculator.computeBestStreak(
         habit: habit,
         completedDates: snapshot.completedDatesForHabit(habit.id),
@@ -128,18 +107,19 @@ final class HistoryViewModel extends ChangeNotifier {
     return best;
   }
 
-  /// Total completions in [displayedYear]/[displayedMonth] for the current scope.
+  /// Total completions in [displayedYear]/[displayedMonth] across
+  /// [activeHabits].
   int get displayedMonthCheckIns => StreakCalculator.countCompletionsInMonth(
-    habits: scopedHabits,
+    habits: activeHabits,
     completionsByDate: snapshot.completionsByDate,
     year: _displayedYear,
     month: _displayedMonth,
     today: _today,
   );
 
-  /// Progress summary across [scopedHabits] for [selectedDate].
+  /// Progress summary across [activeHabits] for [selectedDate].
   DailyProgressSummary get selectedDateSummary => StreakCalculator.summarizeDay(
-    habits: scopedHabits,
+    habits: activeHabits,
     completedHabitIds:
         snapshot.completionsByDate[_selectedDate] ?? const <String>{},
     date: _selectedDate,
@@ -152,7 +132,7 @@ final class HistoryViewModel extends ChangeNotifier {
     final Set<String> doneOnDay =
         snapshot.completionsByDate[_selectedDate] ?? const <String>{};
     return List<Habit>.unmodifiable(<Habit>[
-      for (final Habit habit in scopedHabits)
+      for (final Habit habit in activeHabits)
         if (habit.schedule.isScheduledOn(_selectedDate) ||
             doneOnDay.contains(habit.id))
           habit,
@@ -166,7 +146,7 @@ final class HistoryViewModel extends ChangeNotifier {
     final Set<String> doneOnDay =
         snapshot.completionsByDate[_selectedDate] ?? const <String>{};
     return List<Habit>.unmodifiable(<Habit>[
-      for (final Habit habit in scopedHabits)
+      for (final Habit habit in activeHabits)
         if (!habit.schedule.isScheduledOn(_selectedDate) &&
             !doneOnDay.contains(habit.id))
           habit,
@@ -193,15 +173,6 @@ final class HistoryViewModel extends ChangeNotifier {
       _displayedYear = _today.year;
       _displayedMonth = _today.month;
     }
-    notifyListeners();
-  }
-
-  /// Changes the habit scope filter (`null` = `"All habits"`).
-  void selectHabit(String? habitId) {
-    if (_disposed || _selectedHabitId == habitId) {
-      return;
-    }
-    _selectedHabitId = habitId;
     notifyListeners();
   }
 
@@ -419,13 +390,6 @@ final class HistoryViewModel extends ChangeNotifier {
   void _onSnapshotChanged() {
     if (_disposed) {
       return;
-    }
-    final String? id = _selectedHabitId;
-    if (id != null) {
-      final Habit? habit = snapshot.habitById(id);
-      if (habit == null || habit.isArchived) {
-        _selectedHabitId = null;
-      }
     }
     notifyListeners();
   }

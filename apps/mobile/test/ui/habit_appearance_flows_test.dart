@@ -10,7 +10,6 @@ import 'package:daily_habits/domain/models/habit_streak_summary.dart';
 import 'package:daily_habits/domain/models/local_date.dart';
 import 'package:daily_habits/routing/routes.dart';
 import 'package:daily_habits/ui/core/themes/app_theme.dart';
-import 'package:daily_habits/ui/core/themes/habit_appearance_tokens.dart';
 import 'package:daily_habits/ui/core/themes/habit_color_palette.dart';
 import 'package:daily_habits/ui/core/ui/app_habit_appearance.dart';
 import 'package:daily_habits/ui/core/ui/app_surfaces.dart';
@@ -353,8 +352,8 @@ void main() {
     );
 
     testWidgets(
-      'HistoryScreen shows chip icons, keeps All habits on theme primary, '
-      'tints single-habit calendar & legend, and renders Day Summary badges',
+      'HistoryScreen omits habit filter chips, keeps aggregate calendars on '
+      'theme primary, and renders Day Summary badges',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 960);
@@ -399,30 +398,25 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Filter chips: "All habits" iconless; per-habit chip carries habit icon.
-        final ChoiceChip allChip = tester.widget<ChoiceChip>(
-          find.widgetWithText(ChoiceChip, 'All habits'),
-        );
-        check(allChip.avatar).isNull;
+        // History screen never renders habit filter ChoiceChips.
+        check(find.byType(ChoiceChip).evaluate()).isEmpty;
+        check(find.text('All habits').evaluate()).isEmpty;
 
-        final ChoiceChip readChip = tester.widget<ChoiceChip>(
-          find.widgetWithText(ChoiceChip, 'Evening reading'),
-        );
-        check(readChip.avatar).isNotNull();
-        check((readChip.avatar! as Icon).icon)
-            .equals(HabitIcon.reading.iconData);
-
-        // Select specific habit chip -> calendar switches to single-habit mode
-        // with plum accent on completed day & 2px scheme.onSurface selected ring.
-        await tester.tap(find.widgetWithText(ChoiceChip, 'Evening reading'));
-        await tester.pumpAndSettle();
+        // Calendar cards stay permanently in aggregate all-habits mode
+        // (habit == null) with theme primary on completed today & 2px ring.
+        final HabitSevenDayStripCard stripCard = tester
+            .widget<HabitSevenDayStripCard>(
+              find.byType(HabitSevenDayStripCard),
+            );
+        check(stripCard.habit).isNull;
 
         final HabitMonthCalendarCard monthCard = tester
             .widget<HabitMonthCalendarCard>(
               find.byType(HabitMonthCalendarCard),
             );
-        check(monthCard.habit).equals(plumRead);
+        check(monthCard.habit).isNull;
 
+        final ThemeData lightTheme = AppTheme.light();
         final Finder selectedTodayCell = find.descendant(
           of: find.byType(HabitSevenDayStripCard),
           matching: find.bySemanticsLabel(RegExp('Monday, June 15.*selected')),
@@ -434,15 +428,13 @@ void main() {
           ),
         );
         final BoxDecoration boxDeco = cellBox.decoration as BoxDecoration;
-        check(boxDeco.color).equals(
-          HabitColorPalette.resolve(HabitColor.plum, Brightness.light).accent,
-        );
+        check(boxDeco.color).equals(lightTheme.colorScheme.primary);
         final Border selectedBorder = boxDeco.border! as Border;
         check(selectedBorder.top.color)
-            .equals(AppTheme.light().colorScheme.onSurface);
+            .equals(lightTheme.colorScheme.onSurface);
         check(selectedBorder.top.width).equals(2.0);
 
-        // Day summary row displays small HabitIconBadge + plum toggle.
+        // Day summary row displays small HabitIconBadge + theme-primary toggle.
         await tester.scrollUntilVisible(
           find.byType(HabitIconBadge),
           200,
@@ -465,8 +457,7 @@ void main() {
             .first;
         final BoxDecoration summaryToggleDeco =
             summaryToggleCircle.decoration! as BoxDecoration;
-        check(summaryToggleDeco.color)
-            .equals(AppTheme.light().colorScheme.primary);
+        check(summaryToggleDeco.color).equals(lightTheme.colorScheme.primary);
       },
     );
 
@@ -710,14 +701,11 @@ void main() {
         check(todayBadge.icon).equals(HabitIcon.medication);
         check(todayBadge.color).equals(HabitColor.teal);
 
-        // Switch to History -> filter chip & Day Summary reflect Medication + Teal.
+        // Switch to History -> Day Summary reflects Medication + Teal without
+        // habit filter chips.
         await tester.tap(find.text('History'));
         await tester.pumpAndSettle();
-        final ChoiceChip medChip = tester.widget<ChoiceChip>(
-          find.widgetWithText(ChoiceChip, 'Take medication'),
-        );
-        check((medChip.avatar! as Icon).icon)
-            .equals(HabitIcon.medication.iconData);
+        check(find.byType(ChoiceChip).evaluate()).isEmpty;
         await tester.scrollUntilVisible(
           find.byType(HabitIconBadge),
           200,
@@ -726,6 +714,7 @@ void main() {
         final HabitIconBadge historyBadge = tester.widget<HabitIconBadge>(
           find.byType(HabitIconBadge),
         );
+        check(historyBadge.icon).equals(HabitIcon.medication);
         check(historyBadge.color).equals(HabitColor.teal);
 
         // Switch to Manage -> active card reflects Medication + Teal.
@@ -794,7 +783,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 1. Under "All habits": today completed cell stays scheme.primary.
+        // 1. On HistoryScreen (always all-habits, zero ChoiceChips): today
+        //    completed cell stays scheme.primary and missed stays semantic error.
+        check(find.byType(ChoiceChip).evaluate()).isEmpty;
         final Finder todayStripCell = find.descendant(
           of: find.byType(HabitSevenDayStripCard),
           matching: find.bySemanticsLabel(RegExp('^Monday, June 15,')),
@@ -811,9 +802,48 @@ void main() {
                 as BoxDecoration;
         check(allModeTodayDeco.color).equals(scheme.primary);
 
-        // 2. Select single Rose habit -> completed cell tints Rose, while
-        //    missed yesterday (Jun 14) stays strictly on scheme.errorContainer / error.
-        await tester.tap(find.widgetWithText(ChoiceChip, 'Take vitamins'));
+        final Finder historyMissedCell = find.descendant(
+          of: find.byType(HabitSevenDayStripCard),
+          matching: find.bySemanticsLabel(RegExp('^Sunday, June 14,.*missed')),
+        );
+        final BoxDecoration historyMissedDeco =
+            tester
+                    .widget<DecoratedBox>(
+                      find
+                          .descendant(
+                            of: historyMissedCell,
+                            matching: find.byType(DecoratedBox),
+                          )
+                          .first,
+                    )
+                    .decoration
+                as BoxDecoration;
+        check(historyMissedDeco.color).equals(scheme.errorContainer);
+        check((historyMissedDeco.border! as Border).top.color)
+            .equals(scheme.error);
+
+        // 2. On HabitDetailScreen for single Rose habit -> completed cell tints
+        //    Rose, while missed yesterday (Jun 14) stays strictly on
+        //    scheme.errorContainer / error.
+        final HabitDetailViewModel detailVm = HabitDetailViewModel(
+          habitId: roseHabit.id,
+          habitRepository: repository,
+          reminderService: FakeReminderNotificationService(),
+          clock: _fixedMonday,
+        );
+        addTearDown(detailVm.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: lightTheme,
+            home: HabitDetailScreen(
+              viewModel: detailVm,
+              onBack: () {},
+              onBackToToday: () {},
+              onEdit: () {},
+            ),
+          ),
+        );
         await tester.pumpAndSettle();
 
         final BoxDecoration singleTodayDeco =
@@ -849,6 +879,13 @@ void main() {
 
         // Verify monthly calendar Done & Today legend swatches tint Rose while
         // Missed legend swatch stays semantic error.
+        await tester.scrollUntilVisible(
+          find.byType(HabitMonthCalendarCard),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
         final Finder legendDoneRow = find.ancestor(
           of: find.descendant(
             of: find.byType(HabitMonthCalendarCard),
