@@ -28,6 +28,7 @@ class HabitReminderChannelHandler(
                 "requestExactAlarmPermission" -> handleRequestExactAlarmPermission(result)
                 "syncHabit" -> handleSyncHabit(call, result)
                 "cancelHabit" -> handleCancelHabit(call, result)
+                "syncEndOfDayReminder" -> handleSyncEndOfDayReminder(call, result)
                 "reconcileAll" -> handleReconcileAll(call, result)
                 "getPendingActions" -> handleGetPendingActions(result)
                 "acknowledgePendingActions" -> handleAcknowledgePendingActions(call, result)
@@ -147,6 +148,63 @@ class HabitReminderChannelHandler(
         result.success(null)
     }
 
+    private fun handleSyncEndOfDayReminder(call: MethodCall, result: MethodChannel.Result) {
+        val args = call.arguments as? Map<*, *>
+        if (args == null) {
+            result.error("INVALID_ARGS", "Missing syncEndOfDayReminder arguments.", null)
+            return
+        }
+        val rawReminder = args["reminder"]
+        val parsed = if (rawReminder != null) {
+            val map = rawReminder as? Map<*, *>
+            val parsedRecord = if (map != null) {
+                HabitReminderStore.parseDartEndOfDayPayload(map)
+            } else {
+                null
+            }
+            if (parsedRecord == null) {
+                result.error("INVALID_ARGS", "Invalid end-of-day reminder payload.", null)
+                return
+            }
+            parsedRecord
+        } else {
+            null
+        }
+
+        val notificationsAllowed = args["notificationsAllowed"] == true
+        val nowEpochMs = (args["nowEpochMs"] as? Number)?.toLong()
+            ?.takeIf { it > 0L }
+            ?: System.currentTimeMillis()
+
+        HabitReminderStore.setEndOfDayReminder(context, parsed)
+
+        val scheduledCount = if (parsed != null && notificationsAllowed) {
+            HabitReminderNotifier.ensureChannel(context)
+            HabitReminderNotifier.cancelEndOfDayNotification(context)
+            val nextEpochMs = HabitReminderScheduleMath.computeNextDailyTriggerEpochMs(
+                hour = parsed.hour,
+                minute = parsed.minute,
+                nowEpochMs = nowEpochMs,
+            )
+            HabitReminderAlarmScheduler.scheduleEndOfDayAlarm(
+                context = context,
+                triggerAtEpochMs = nextEpochMs,
+            )
+            1
+        } else {
+            HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
+            HabitReminderNotifier.cancelEndOfDayNotification(context)
+            0
+        }
+
+        result.success(
+            mapOf(
+                "scheduledCount" to scheduledCount,
+                "exactAlarmGranted" to HabitReminderAlarmScheduler.canScheduleExactAlarms(context),
+            ),
+        )
+    }
+
     private fun handleReconcileAll(call: MethodCall, result: MethodChannel.Result) {
         val args = call.arguments as? Map<*, *>
         if (args == null) {
@@ -166,6 +224,13 @@ class HabitReminderChannelHandler(
             parsedHabits.add(record)
         }
 
+        val rawEndOfDay = args["endOfDayReminder"]
+        val parsedEndOfDay = if (rawEndOfDay is Map<*, *>) {
+            HabitReminderStore.parseDartEndOfDayPayload(rawEndOfDay)
+        } else {
+            null
+        }
+
         val notificationsAllowed = args["notificationsAllowed"] == true
         val nowEpochMs = (args["nowEpochMs"] as? Number)?.toLong()
             ?.takeIf { it > 0L }
@@ -178,6 +243,8 @@ class HabitReminderChannelHandler(
             incomingList = parsedHabits,
             nowEpochMs = nowEpochMs,
         )
+        val previousEndOfDay = HabitReminderStore.getEndOfDayReminder(context)
+        HabitReminderStore.setEndOfDayReminder(context, parsedEndOfDay)
 
         for (prunedId in prunedIds) {
             HabitReminderAlarmScheduler.cancelAlarm(context, prunedId)
@@ -207,11 +274,32 @@ class HabitReminderChannelHandler(
                 )
                 scheduledCount += 1
             }
+            if (parsedEndOfDay != null) {
+                if (previousEndOfDay != parsedEndOfDay) {
+                    HabitReminderNotifier.cancelEndOfDayNotification(context)
+                }
+                val nextEndOfDayEpochMs =
+                    HabitReminderScheduleMath.computeNextDailyTriggerEpochMs(
+                        hour = parsedEndOfDay.hour,
+                        minute = parsedEndOfDay.minute,
+                        nowEpochMs = nowEpochMs,
+                    )
+                HabitReminderAlarmScheduler.scheduleEndOfDayAlarm(
+                    context = context,
+                    triggerAtEpochMs = nextEndOfDayEpochMs,
+                )
+                scheduledCount += 1
+            } else {
+                HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
+                HabitReminderNotifier.cancelEndOfDayNotification(context)
+            }
         } else {
             for (record in mergedHabits) {
                 HabitReminderAlarmScheduler.cancelAlarm(context, record.id)
                 HabitReminderNotifier.cancelNotification(context, record.id)
             }
+            HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
+            HabitReminderNotifier.cancelEndOfDayNotification(context)
         }
 
         result.success(

@@ -10,9 +10,14 @@ import 'unsupported_reminder_notification_service.dart';
 
 export '../../domain/logic/reminder_schedule_engine.dart'
     show
+        kDefaultEndOfDayReminder,
         kDefaultNudgeReminderBody,
         kDefaultPostSnoozeReminderBody,
         kDefaultReminderBody,
+        kEndOfDayNotificationId,
+        kEndOfDayReminderBody,
+        kEndOfDayReminderPayload,
+        kEndOfDayReminderTitle,
         kIosMaxPendingNotifications,
         kNudgeIntervalMinutes,
         kSnoozeDurationMinutes;
@@ -215,11 +220,18 @@ abstract interface class ReminderNotificationService {
   /// Cancels all active notifications and pending alarms/nudges for [habitId].
   Future<Result<void>> cancelHabit(String habitId);
 
-  /// Reconciles all active reminders against [habits] and
-  /// [resolvedTodayHabitIds], cancelling orphaned notifications/alarms.
+  /// Schedules or cancels the single daily end-of-day check-in reminder.
+  ///
+  /// Passing `null` cancels any pending or active end-of-day reminder.
+  Future<NotificationSyncOutcome> syncEndOfDayReminder(HabitReminder? reminder);
+
+  /// Reconciles all active habit reminders against [habits],
+  /// [resolvedTodayHabitIds], and the optional daily [endOfDayReminder],
+  /// cancelling orphaned notifications/alarms.
   Future<NotificationSyncOutcome> reconcileAll(
     List<Habit> habits, {
     Set<String> resolvedTodayHabitIds = const <String>{},
+    HabitReminder? endOfDayReminder,
   });
 
   /// Snoozes [habit] for 30 minutes (`now + 30 min`, or next scheduled day if

@@ -6,6 +6,7 @@ import '../../../data/repositories/habit_repository.dart';
 import '../../../data/services/reminder_notification_service.dart';
 import '../../../data/services/unsupported_reminder_notification_service.dart';
 import '../../../domain/errors/domain_error.dart';
+import '../../../domain/logic/habit_validator.dart';
 import '../../../domain/logic/streak_calculator.dart';
 import '../../../domain/models/habit.dart';
 import '../../../domain/models/habit_settings.dart';
@@ -28,7 +29,10 @@ final class SettingsViewModel extends ChangeNotifier {
        _permissionStatus =
            _reminderService is UnsupportedReminderNotificationService
            ? NotificationPermissionStatus.unsupported
-           : NotificationPermissionStatus.notDetermined {
+           : NotificationPermissionStatus.notDetermined,
+       _lastSelectedEndOfDayTime =
+           _habitRepository.snapshot.value.settings.endOfDayReminder ??
+           kDefaultEndOfDayReminder {
     retryLoadCommand = Command0<HabitStoreSnapshot>(_performRetryLoad);
     resetCorruptedStorageCommand = Command0<HabitStoreSnapshot>(
       _performResetCorruptedStorage,
@@ -58,7 +62,9 @@ final class SettingsViewModel extends ChangeNotifier {
   ExactAlarmPermissionStatus _exactAlarmStatus =
       ExactAlarmPermissionStatus.notApplicable;
   String? _observedTimezone;
+  HabitReminder _lastSelectedEndOfDayTime;
   bool _isRequestingPermission = false;
+  bool _isUpdatingEndOfDayReminder = false;
   bool _disposed = false;
 
   /// Latest reactive persistence snapshot.
@@ -92,6 +98,17 @@ final class SettingsViewModel extends ChangeNotifier {
   /// Selected design system preset slug (`nordic-calm` by default).
   String get themePresetId => snapshot.settings.themePresetId;
 
+  /// Configured daily end-of-day reminder time, or `null` when disabled.
+  HabitReminder? get endOfDayReminder => snapshot.settings.endOfDayReminder;
+
+  /// Whether the optional daily end-of-day reminder is enabled.
+  bool get isEndOfDayReminderEnabled => endOfDayReminder != null;
+
+  /// Wall-clock time shown for the daily end-of-day reminder (configured time
+  /// when enabled, otherwise the most recently chosen time or `20:00`).
+  HabitReminder get effectiveEndOfDayReminderTime =>
+      endOfDayReminder ?? _lastSelectedEndOfDayTime;
+
   /// Latest observed OS notification permission status.
   NotificationPermissionStatus get permissionStatus => _permissionStatus;
 
@@ -110,6 +127,9 @@ final class SettingsViewModel extends ChangeNotifier {
 
   /// Whether a notification permission prompt or re-check is in flight.
   bool get isRequestingPermission => _isRequestingPermission;
+
+  /// Whether an end-of-day reminder preference write or sync is in flight.
+  bool get isUpdatingEndOfDayReminder => _isUpdatingEndOfDayReminder;
 
   /// Computes deterministic streak metrics for [habit].
   HabitStreakSummary streakSummaryFor(Habit habit) {
@@ -150,6 +170,136 @@ final class SettingsViewModel extends ChangeNotifier {
     return _habitRepository.updateSettings(
       snapshot.settings.copyWith(themePresetId: presetId),
     );
+  }
+
+  /// Enables or disables the single daily end-of-day reminder, persisting the
+  /// setting, requesting OS notification permission if undetermined, and
+  /// syncing the platform scheduler.
+  Future<Result<HabitSettings>> setEndOfDayReminderEnabled({
+    required bool enabled,
+  }) async {
+    if (_disposed ||
+        _isUpdatingEndOfDayReminder ||
+        snapshot.health is! StorageHealthReady) {
+      return Result<HabitSettings>.error(
+        AppException.fromCode(DomainErrorCode.storageWriteFailed),
+      );
+    }
+    if (enabled == isEndOfDayReminderEnabled) {
+      return Result<HabitSettings>.ok(snapshot.settings);
+    }
+
+    _isUpdatingEndOfDayReminder = true;
+    notifyListeners();
+
+    try {
+      bool promptedNow = false;
+      if (enabled) {
+        NotificationPermissionStatus status = await _reminderService
+            .getPermissionStatus();
+        if (_disposed) {
+          return Result<HabitSettings>.error(
+            AppException.fromCode(DomainErrorCode.storageWriteFailed),
+          );
+        }
+        if (status == NotificationPermissionStatus.notDetermined ||
+            (status == NotificationPermissionStatus.denied &&
+                !snapshot.settings.notificationsPermissionPrompted)) {
+          status = await _reminderService.requestPermission();
+          promptedNow = true;
+          if (_disposed) {
+            return Result<HabitSettings>.error(
+              AppException.fromCode(DomainErrorCode.storageWriteFailed),
+            );
+          }
+        }
+        final ExactAlarmPermissionStatus exactStatus = await _reminderService
+            .getExactAlarmPermissionStatus();
+        if (_disposed) {
+          return Result<HabitSettings>.error(
+            AppException.fromCode(DomainErrorCode.storageWriteFailed),
+          );
+        }
+        _permissionStatus = status;
+        _exactAlarmStatus = exactStatus;
+      }
+
+      final HabitSettings currentSettings = snapshot.settings;
+      final HabitReminder? targetReminder = enabled
+          ? _lastSelectedEndOfDayTime
+          : null;
+      final HabitSettings nextSettings = currentSettings.copyWith(
+        endOfDayReminder: targetReminder,
+        notificationsPermissionPrompted: promptedNow
+            ? true
+            : currentSettings.notificationsPermissionPrompted,
+      );
+      final Result<HabitSettings> writeResult = await _habitRepository
+          .updateSettings(nextSettings);
+      if (_disposed) {
+        return writeResult;
+      }
+      if (writeResult is Ok<HabitSettings>) {
+        await _syncEndOfDayWithPlatform(targetReminder);
+      }
+      return writeResult;
+    } finally {
+      if (!_disposed) {
+        _isUpdatingEndOfDayReminder = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Updates the daily end-of-day reminder activation time to ([hour],
+  /// [minute]), persisting the preference and rescheduling the platform alarm.
+  Future<Result<HabitSettings>> setEndOfDayReminderTime({
+    required int hour,
+    required int minute,
+  }) async {
+    if (_disposed ||
+        _isUpdatingEndOfDayReminder ||
+        snapshot.health is! StorageHealthReady) {
+      return Result<HabitSettings>.error(
+        AppException.fromCode(DomainErrorCode.storageWriteFailed),
+      );
+    }
+    final HabitReminder nextReminder = HabitReminder(
+      hour: hour,
+      minute: minute,
+    );
+    if (!HabitValidator.isValidReminder(nextReminder)) {
+      return Result<HabitSettings>.error(
+        AppException.fromCode(DomainErrorCode.storageWriteFailed),
+      );
+    }
+
+    _lastSelectedEndOfDayTime = nextReminder;
+    if (snapshot.settings.endOfDayReminder == nextReminder) {
+      return Result<HabitSettings>.ok(snapshot.settings);
+    }
+
+    _isUpdatingEndOfDayReminder = true;
+    notifyListeners();
+
+    try {
+      final Result<HabitSettings> writeResult = await _habitRepository
+          .updateSettings(
+            snapshot.settings.copyWith(endOfDayReminder: nextReminder),
+          );
+      if (_disposed) {
+        return writeResult;
+      }
+      if (writeResult is Ok<HabitSettings>) {
+        await _syncEndOfDayWithPlatform(nextReminder);
+      }
+      return writeResult;
+    } finally {
+      if (!_disposed) {
+        _isUpdatingEndOfDayReminder = false;
+        notifyListeners();
+      }
+    }
   }
 
   /// Reads current notification permission, exact-alarm status, and device
@@ -206,6 +356,7 @@ final class SettingsViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         snapshot.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+        endOfDayReminder: snapshot.settings.endOfDayReminder,
       );
     }
     if (!_disposed) {
@@ -246,6 +397,7 @@ final class SettingsViewModel extends ChangeNotifier {
           await _reminderService.reconcileAll(
             snapshot.activeHabits,
             resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+            endOfDayReminder: snapshot.settings.endOfDayReminder,
           );
         }
       }
@@ -273,6 +425,7 @@ final class SettingsViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         snapshot.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+        endOfDayReminder: snapshot.settings.endOfDayReminder,
       );
     }
     if (!_disposed) {
@@ -340,6 +493,26 @@ final class SettingsViewModel extends ChangeNotifier {
         );
   }
 
+  Future<void> _syncEndOfDayWithPlatform(HabitReminder? reminder) async {
+    final NotificationSyncOutcome outcome = await _reminderService
+        .syncEndOfDayReminder(reminder);
+    if (_disposed) {
+      return;
+    }
+    if (reminder != null &&
+        outcome.permissionStatus == NotificationPermissionStatus.granted &&
+        outcome.scheduledTriggerCount == 0 &&
+        !outcome.hasWarning) {
+      // On iOS, 2+ habits can fill all 64 notification slots; reconcile so the
+      // end-of-day reminder claims its reserved slot cleanly.
+      await _reminderService.reconcileAll(
+        snapshot.activeHabits,
+        resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+        endOfDayReminder: reminder,
+      );
+    }
+  }
+
   Set<String> _resolvedTodayHabitIds() {
     final LocalDate today = LocalDate.today(_clock);
     return <String>{
@@ -373,15 +546,21 @@ final class SettingsViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         nextSnapshot.activeHabits,
         resolvedTodayHabitIds: const <String>{},
+        endOfDayReminder: nextSnapshot.settings.endOfDayReminder,
       );
     }
     return result;
   }
 
   void _onSnapshotChanged() {
-    if (!_disposed) {
-      notifyListeners();
+    if (_disposed) {
+      return;
     }
+    final HabitReminder? persistedEndOfDay = snapshot.settings.endOfDayReminder;
+    if (persistedEndOfDay != null) {
+      _lastSelectedEndOfDayTime = persistedEndOfDay;
+    }
+    notifyListeners();
   }
 
   void _onCommandChanged() {

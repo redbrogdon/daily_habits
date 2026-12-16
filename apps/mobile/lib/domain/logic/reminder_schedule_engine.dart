@@ -30,6 +30,28 @@ const String kDefaultNudgeReminderBody =
 const String kDefaultPostSnoozeReminderBody =
     'Snooze ended — time for your habit check-in.';
 
+/// Default wall-clock time (`20:00` / 8:00 PM) when enabling the daily
+/// end-of-day reminder for the first time.
+const HabitReminder kDefaultEndOfDayReminder = HabitReminder(
+  hour: 20,
+  minute: 0,
+);
+
+/// Deterministic notification/alarm ID reserved exclusively for the single
+/// daily end-of-day reminder (strictly `< 8`, disjoint from all habit slot IDs).
+const int kEndOfDayNotificationId = 1;
+
+/// Reserved notification tap payload identifying the daily end-of-day
+/// reminder (contains `:`, so it can never collide with a valid habit ID).
+const String kEndOfDayReminderPayload = 'daily_habits:end_of_day';
+
+/// Notification title rendered for the daily end-of-day reminder.
+const String kEndOfDayReminderTitle = 'End-of-day check-in';
+
+/// Notification body rendered for the daily end-of-day reminder.
+const String kEndOfDayReminderBody =
+    'Make sure you finish recording your habits for the day.';
+
 const int _kNudgeIntervalMs = kNudgeIntervalMinutes * 60 * 1000;
 const int _kSnoozeDurationMs = kSnoozeDurationMinutes * 60 * 1000;
 

@@ -37,6 +37,14 @@ data class SnoozeActionDecision(
 )
 
 /**
+ * Deterministic outcome of evaluating an incoming daily end-of-day alarm fire.
+ */
+data class EndOfDayFireDecision(
+    val shouldNotify: Boolean,
+    val nextTriggerAtEpochMs: Long,
+)
+
+/**
  * Pure Kotlin scheduling math mirroring Dart's `ReminderScheduleEngine` 1-to-1:
  * - Every-5-minute nudging until resolved, snoozed, or local midnight (`23:59`).
  * - 30-minute Snooze with clean local-midnight rollover.
@@ -341,6 +349,69 @@ object HabitReminderScheduleMath {
             nextSnoozedDateIso = null,
             nextSnoozedUntilEpochMs = null,
             nextTrigger = nextScheduledBaseTrigger(record, today, zoneId),
+        )
+    }
+
+    /**
+     * Computes the next strictly-future epoch timestamp for a daily wall-clock
+     * ([hour], [minute]) reminder relative to [nowEpochMs].
+     */
+    fun computeNextDailyTriggerEpochMs(
+        hour: Int,
+        minute: Int,
+        nowEpochMs: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Long {
+        val today = localDateOf(nowEpochMs, zoneId)
+        val todayTarget = wallClockEpochMs(
+            date = today,
+            hour = hour,
+            minute = minute,
+            zoneId = zoneId,
+        )
+        if (todayTarget > nowEpochMs) {
+            return todayTarget
+        }
+        return wallClockEpochMs(
+            date = today.plusDays(1L),
+            hour = hour,
+            minute = minute,
+            zoneId = zoneId,
+        )
+    }
+
+    /**
+     * Evaluates an incoming daily end-of-day alarm fire, suppressing early clock
+     * rollbacks and chaining directly to tomorrow's wall-clock trigger (never
+     * repeating 5-minute nudges).
+     */
+    fun evaluateEndOfDayAlarmFire(
+        record: EndOfDayNativeRecord,
+        nowEpochMs: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): EndOfDayFireDecision {
+        val today = localDateOf(nowEpochMs, zoneId)
+        val todayTarget = wallClockEpochMs(
+            date = today,
+            hour = record.hour,
+            minute = record.minute,
+            zoneId = zoneId,
+        )
+        if (nowEpochMs + TRIGGER_EARLY_TOLERANCE_MS < todayTarget) {
+            return EndOfDayFireDecision(
+                shouldNotify = false,
+                nextTriggerAtEpochMs = todayTarget,
+            )
+        }
+        val tomorrowTarget = wallClockEpochMs(
+            date = today.plusDays(1L),
+            hour = record.hour,
+            minute = record.minute,
+            zoneId = zoneId,
+        )
+        return EndOfDayFireDecision(
+            shouldNotify = true,
+            nextTriggerAtEpochMs = tomorrowTarget,
         )
     }
 }

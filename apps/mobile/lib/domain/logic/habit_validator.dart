@@ -66,18 +66,21 @@ abstract final class HabitValidator {
     }
 
     final HabitReminder? reminder = draft.reminder;
-    if (reminder != null) {
-      if (reminder.hour < 0 ||
-          reminder.hour > 23 ||
-          reminder.minute < 0 ||
-          reminder.minute > 59) {
-        return Result<void>.error(
-          AppException.fromCode(DomainErrorCode.validationReminderTimeInvalid),
-        );
-      }
+    if (reminder != null && !isValidReminder(reminder)) {
+      return Result<void>.error(
+        AppException.fromCode(DomainErrorCode.validationReminderTimeInvalid),
+      );
     }
 
     return const Result<void>.ok(null);
+  }
+
+  /// Returns whether [reminder] carries a valid 24-hour local clock time.
+  static bool isValidReminder(HabitReminder reminder) {
+    return reminder.hour >= 0 &&
+        reminder.hour <= 23 &&
+        reminder.minute >= 0 &&
+        reminder.minute <= 59;
   }
 
   /// Validates that [date] is editable (`year >= 2000` and `date <= today`).

@@ -14,7 +14,14 @@ import android.content.Intent
  */
 class HabitReminderAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent == null || intent.action != HabitReminderIds.ACTION_FIRE_REMINDER) {
+        if (intent == null) {
+            return
+        }
+        if (intent.action == HabitReminderIds.ACTION_FIRE_END_OF_DAY_REMINDER) {
+            handleEndOfDayAlarm(context)
+            return
+        }
+        if (intent.action != HabitReminderIds.ACTION_FIRE_REMINDER) {
             return
         }
         val habitId = intent.getStringExtra(HabitReminderIds.EXTRA_HABIT_ID)
@@ -64,6 +71,27 @@ class HabitReminderAlarmReceiver : BroadcastReceiver() {
             habitId = updatedRecord.id,
             triggerAtEpochMs = decision.nextTrigger.triggerAtEpochMs,
             triggerKind = decision.nextTrigger.triggerKind,
+        )
+    }
+
+    private fun handleEndOfDayAlarm(context: Context) {
+        val record = HabitReminderStore.getEndOfDayReminder(context)
+        if (record == null) {
+            HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
+            HabitReminderNotifier.cancelEndOfDayNotification(context)
+            return
+        }
+        val nowEpochMs = System.currentTimeMillis()
+        val decision = HabitReminderScheduleMath.evaluateEndOfDayAlarmFire(
+            record = record,
+            nowEpochMs = nowEpochMs,
+        )
+        if (decision.shouldNotify) {
+            HabitReminderNotifier.showEndOfDayNotification(context)
+        }
+        HabitReminderAlarmScheduler.scheduleEndOfDayAlarm(
+            context = context,
+            triggerAtEpochMs = decision.nextTriggerAtEpochMs,
         )
     }
 }

@@ -382,6 +382,30 @@ NotificationDetails buildHabitReminderNotificationDetails() {
   );
 }
 
+/// Builds shared [NotificationDetails] for the single daily end-of-day
+/// reminder without any interactive action buttons or iOS notification
+/// category, so tapping the notification opens the Today screen directly.
+NotificationDetails buildEndOfDayReminderNotificationDetails() {
+  return NotificationDetails(
+    android: AndroidNotificationDetails(
+      kHabitReminderChannelId,
+      kHabitReminderChannelName,
+      channelDescription: kHabitReminderChannelDescription,
+      importance: Importance.high,
+      priority: Priority.high,
+      enableVibration: true,
+      vibrationPattern: Int64List.fromList(kReminderVibrationPatternMs),
+      onlyAlertOnce: false,
+    ),
+    iOS: const DarwinNotificationDetails(
+      presentAlert: true,
+      presentBanner: true,
+      presentSound: true,
+      presentList: true,
+    ),
+  );
+}
+
 bool _isSupportedRepositoryActionId(String? actionId) =>
     actionId == kNotificationActionMarkDone ||
     actionId == kNotificationActionSkipToday;
@@ -944,14 +968,38 @@ final class FlutterLocalNotificationService
   }
 
   @override
+  Future<NotificationSyncOutcome> syncEndOfDayReminder(
+    HabitReminder? reminder,
+  ) async {
+    if (!_isSupportedMobilePlatform) {
+      return NotificationSyncOutcome(
+        permissionStatus: NotificationPermissionStatus.unsupported,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
+        warning: reminder != null
+            ? AppException.fromCode(
+                DomainErrorCode.notificationUnsupportedPlatform,
+              )
+            : null,
+      );
+    }
+
+    if (_isAndroid) {
+      return _syncEndOfDayReminderAndroid(reminder);
+    }
+    return _syncEndOfDayReminderIos(reminder);
+  }
+
+  @override
   Future<NotificationSyncOutcome> reconcileAll(
     List<Habit> habits, {
     Set<String> resolvedTodayHabitIds = const <String>{},
+    HabitReminder? endOfDayReminder,
   }) async {
     if (!_isSupportedMobilePlatform) {
-      final bool hasAnyReminder = habits.any(
-        (Habit h) => !h.isArchived && h.reminder != null,
-      );
+      final bool hasAnyReminder =
+          endOfDayReminder != null ||
+          habits.any((Habit h) => !h.isArchived && h.reminder != null);
       return NotificationSyncOutcome(
         permissionStatus: NotificationPermissionStatus.unsupported,
         scheduledTriggerCount: 0,
@@ -968,11 +1016,13 @@ final class FlutterLocalNotificationService
       return _reconcileAllAndroid(
         habits,
         resolvedTodayHabitIds: resolvedTodayHabitIds,
+        endOfDayReminder: endOfDayReminder,
       );
     }
     return _reconcileAllIos(
       habits,
       resolvedTodayHabitIds: resolvedTodayHabitIds,
+      endOfDayReminder: endOfDayReminder,
     );
   }
 
@@ -1211,14 +1261,98 @@ final class FlutterLocalNotificationService
     }
   }
 
+  Future<NotificationSyncOutcome> _syncEndOfDayReminderAndroid(
+    HabitReminder? reminder,
+  ) async {
+    final NotificationPermissionStatus status = await getPermissionStatus();
+    if (reminder != null && !HabitValidator.isValidReminder(reminder)) {
+      final ExactAlarmPermissionStatus exactStatus =
+          await getExactAlarmPermissionStatus();
+      return NotificationSyncOutcome(
+        permissionStatus: status,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: exactStatus,
+        warning: AppException.fromCode(
+          DomainErrorCode.notificationScheduleFailed,
+        ),
+      );
+    }
+
+    final bool notificationsAllowed =
+        status == NotificationPermissionStatus.granted;
+    final DateTime now = _clock();
+
+    try {
+      if (!_initialized) {
+        await initialize(
+          onNotificationTap: _onNotificationTap,
+          onMarkHabitDone: _onMarkHabitDone,
+          onSkipHabitToday: _onSkipHabitToday,
+          onSnoozeHabit: _onSnoozeHabit,
+          onPendingNativeActions: _onPendingNativeActions,
+        );
+      }
+      final AndroidReminderSyncResult res = await _androidBridge
+          .syncEndOfDayReminder(
+            reminderPayload: reminder != null
+                ? _toAndroidEndOfDayPayload(reminder)
+                : null,
+            notificationsAllowed: notificationsAllowed,
+            nowEpochMs: now.millisecondsSinceEpoch,
+          );
+      final ExactAlarmPermissionStatus exactStatus = res.exactAlarmGranted
+          ? ExactAlarmPermissionStatus.granted
+          : ExactAlarmPermissionStatus.denied;
+      if (reminder == null) {
+        return NotificationSyncOutcome(
+          permissionStatus: status,
+          scheduledTriggerCount: 0,
+          exactAlarmStatus: exactStatus,
+        );
+      }
+      if (!notificationsAllowed) {
+        return NotificationSyncOutcome(
+          permissionStatus: status,
+          scheduledTriggerCount: 0,
+          exactAlarmStatus: exactStatus,
+          warning: AppException.fromCode(
+            DomainErrorCode.notificationPermissionDenied,
+          ),
+        );
+      }
+      return NotificationSyncOutcome(
+        permissionStatus: NotificationPermissionStatus.granted,
+        scheduledTriggerCount: res.scheduledCount,
+        exactAlarmStatus: exactStatus,
+      );
+    } on Object {
+      final ExactAlarmPermissionStatus exactStatus =
+          await getExactAlarmPermissionStatus();
+      return NotificationSyncOutcome(
+        permissionStatus: status,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: exactStatus,
+        warning: AppException.fromCode(
+          DomainErrorCode.notificationScheduleFailed,
+        ),
+      );
+    }
+  }
+
   Future<NotificationSyncOutcome> _reconcileAllAndroid(
     List<Habit> habits, {
     required Set<String> resolvedTodayHabitIds,
+    required HabitReminder? endOfDayReminder,
   }) async {
     final List<Habit> reminderHabits = <Habit>[
       for (final Habit h in habits)
         if (!h.isArchived && h.reminder != null) h,
     ];
+    final HabitReminder? validEndOfDay =
+        endOfDayReminder != null &&
+            HabitValidator.isValidReminder(endOfDayReminder)
+        ? endOfDayReminder
+        : null;
     final NotificationPermissionStatus status = await getPermissionStatus();
     final bool notificationsAllowed =
         status == NotificationPermissionStatus.granted;
@@ -1247,13 +1381,16 @@ final class FlutterLocalNotificationService
       final AndroidReminderSyncResult res = await _androidBridge.reconcileAll(
         habitPayloads: payloads,
         notificationsAllowed: notificationsAllowed,
+        endOfDayReminderPayload: validEndOfDay != null
+            ? _toAndroidEndOfDayPayload(validEndOfDay)
+            : null,
         nowEpochMs: now.millisecondsSinceEpoch,
       );
       final ExactAlarmPermissionStatus exactStatus = res.exactAlarmGranted
           ? ExactAlarmPermissionStatus.granted
           : ExactAlarmPermissionStatus.denied;
 
-      if (reminderHabits.isEmpty) {
+      if (reminderHabits.isEmpty && validEndOfDay == null) {
         return NotificationSyncOutcome(
           permissionStatus: status,
           scheduledTriggerCount: 0,
@@ -1396,14 +1533,93 @@ final class FlutterLocalNotificationService
     }
   }
 
+  Future<NotificationSyncOutcome> _syncEndOfDayReminderIos(
+    HabitReminder? reminder,
+  ) async {
+    try {
+      await _plugin.cancel(id: kEndOfDayNotificationId);
+    } on Object {
+      // Best-effort cancellation before re-evaluating schedule or permission.
+    }
+
+    if (reminder == null) {
+      final NotificationPermissionStatus status = await getPermissionStatus();
+      return NotificationSyncOutcome(
+        permissionStatus: status,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
+      );
+    }
+
+    final NotificationPermissionStatus status = await getPermissionStatus();
+    if (!HabitValidator.isValidReminder(reminder)) {
+      return NotificationSyncOutcome(
+        permissionStatus: status,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
+        warning: AppException.fromCode(
+          DomainErrorCode.notificationScheduleFailed,
+        ),
+      );
+    }
+    if (status != NotificationPermissionStatus.granted) {
+      return NotificationSyncOutcome(
+        permissionStatus: status,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
+        warning: AppException.fromCode(
+          DomainErrorCode.notificationPermissionDenied,
+        ),
+      );
+    }
+
+    try {
+      await _ensureIosReady();
+      final List<PendingNotificationRequest> existing = await _plugin
+          .pendingNotificationRequests();
+      if (existing.length >= kIosMaxPendingNotifications) {
+        return const NotificationSyncOutcome(
+          permissionStatus: NotificationPermissionStatus.granted,
+          scheduledTriggerCount: 0,
+          exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
+        );
+      }
+      await _scheduleIosEndOfDayTrigger(
+        reminder,
+        location: tz.local,
+        nowDate: _clock(),
+      );
+      return const NotificationSyncOutcome(
+        permissionStatus: NotificationPermissionStatus.granted,
+        scheduledTriggerCount: 1,
+        exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
+      );
+    } on Object {
+      return NotificationSyncOutcome(
+        permissionStatus: status,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
+        warning: AppException.fromCode(
+          DomainErrorCode.notificationScheduleFailed,
+        ),
+      );
+    }
+  }
+
   Future<NotificationSyncOutcome> _reconcileAllIos(
     List<Habit> habits, {
     required Set<String> resolvedTodayHabitIds,
+    required HabitReminder? endOfDayReminder,
   }) async {
     final List<Habit> reminderHabits = <Habit>[
       for (final Habit h in habits)
         if (!h.isArchived && h.reminder != null) h,
     ]..sort((Habit a, Habit b) => a.sortOrder.compareTo(b.sortOrder));
+    final HabitReminder? validEndOfDay =
+        endOfDayReminder != null &&
+            HabitValidator.isValidReminder(endOfDayReminder)
+        ? endOfDayReminder
+        : null;
 
     try {
       await _ensureIosReady();
@@ -1431,7 +1647,7 @@ final class FlutterLocalNotificationService
         allowedHabitIds: activeReminderIds,
       );
 
-      if (reminderHabits.isEmpty) {
+      if (reminderHabits.isEmpty && validEndOfDay == null) {
         final NotificationPermissionStatus status = await getPermissionStatus();
         return NotificationSyncOutcome(
           permissionStatus: status,
@@ -1452,6 +1668,9 @@ final class FlutterLocalNotificationService
         );
       }
 
+      final int habitSlotBudget = validEndOfDay != null
+          ? kIosMaxPendingNotifications - 1
+          : kIosMaxPendingNotifications;
       final List<ReminderHabitRule> rules = <ReminderHabitRule>[
         for (final Habit habit in reminderHabits)
           ReminderHabitRule.fromHabit(
@@ -1471,7 +1690,7 @@ final class FlutterLocalNotificationService
           ReminderScheduleEngine.computeIosNotificationPlan(
             rules: rules,
             nowEpochMs: nowEpochMs,
-            maxSlots: kIosMaxPendingNotifications,
+            maxSlots: habitSlotBudget,
             wallClockEpochMs:
                 ({
                   required LocalDate date,
@@ -1488,10 +1707,19 @@ final class FlutterLocalNotificationService
             localDateOf: (int ms) => _tzLocalDateOf(location, ms),
           );
       await _scheduleIosTriggers(plan, location: location);
+      int scheduledCount = plan.length;
+      if (validEndOfDay != null) {
+        await _scheduleIosEndOfDayTrigger(
+          validEndOfDay,
+          location: location,
+          nowDate: nowDate,
+        );
+        scheduledCount += 1;
+      }
 
       return NotificationSyncOutcome(
         permissionStatus: NotificationPermissionStatus.granted,
-        scheduledTriggerCount: plan.length,
+        scheduledTriggerCount: scheduledCount,
         exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
       );
     } on Object {
@@ -1586,6 +1814,30 @@ final class FlutterLocalNotificationService
     }
   }
 
+  Future<void> _scheduleIosEndOfDayTrigger(
+    HabitReminder reminder, {
+    required tz.Location location,
+    required DateTime nowDate,
+  }) async {
+    final tz.TZDateTime now = tz.TZDateTime.from(nowDate, location);
+    final tz.TZDateTime scheduledDate = computeNextDailyTrigger(
+      location: location,
+      now: now,
+      hour: reminder.hour,
+      minute: reminder.minute,
+    );
+    await _plugin.zonedSchedule(
+      id: kEndOfDayNotificationId,
+      title: kEndOfDayReminderTitle,
+      body: kEndOfDayReminderBody,
+      scheduledDate: scheduledDate,
+      notificationDetails: buildEndOfDayReminderNotificationDetails(),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      matchDateTimeComponents: DateTimeComponents.time,
+      payload: kEndOfDayReminderPayload,
+    );
+  }
+
   Map<String, Object?> _toAndroidHabitPayload(
     Habit habit, {
     required String? resolvedDateIso,
@@ -1603,6 +1855,9 @@ final class FlutterLocalNotificationService
       'resolvedDateIso': resolvedDateIso,
     };
   }
+
+  Map<String, Object?> _toAndroidEndOfDayPayload(HabitReminder reminder) =>
+      <String, Object?>{'hour': reminder.hour, 'minute': reminder.minute};
 
   LocalDate _tzLocalDateOf(tz.Location location, int epochMs) {
     final tz.TZDateTime dt = tz.TZDateTime.fromMillisecondsSinceEpoch(
@@ -1637,11 +1892,14 @@ final class FlutterLocalNotificationService
 
   void _handleNotificationResponse(NotificationResponse response) {
     final String? payload = response.payload;
-    if (payload == null || !HabitValidator.isValidHabitId(payload)) {
+    if (payload == null) {
       return;
     }
     if (response.notificationResponseType ==
         NotificationResponseType.selectedNotificationAction) {
+      if (!HabitValidator.isValidHabitId(payload)) {
+        return;
+      }
       if (response.actionId == kNotificationActionMarkDone) {
         _dispatchMarkHabitDone(payload);
       } else if (response.actionId == kNotificationActionSkipToday) {
@@ -1658,7 +1916,7 @@ final class FlutterLocalNotificationService
   }
 
   void _dispatchNotificationTap(String payload) {
-    if (!HabitValidator.isValidHabitId(payload)) {
+    if (!isValidReminderTapPayload(payload)) {
       return;
     }
     try {

@@ -385,6 +385,7 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
       await _reminderService.reconcileAll(
         snap.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(snap),
+        endOfDayReminder: snap.settings.endOfDayReminder,
       );
       if (!mounted) {
         return;
@@ -485,6 +486,7 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
       await _reminderService.reconcileAll(
         freshSnap.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(freshSnap),
+        endOfDayReminder: freshSnap.settings.endOfDayReminder,
       );
       if (!mounted) {
         return;
@@ -645,18 +647,19 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
     _historyViewModel.refreshDate();
   }
 
-  void _handleNotificationTap(String habitId) {
+  void _handleNotificationTap(String payload) {
     if (!mounted) {
       return;
     }
-    if (!HabitValidator.isValidHabitId(habitId)) {
+    if (payload == kEndOfDayReminderPayload ||
+        !HabitValidator.isValidHabitId(payload)) {
       _router.go(Routes.home);
       return;
     }
     final HabitStoreSnapshot snap = _habitRepository.snapshot.value;
-    if (snap.health is StorageHealthReady && snap.habitById(habitId) != null) {
+    if (snap.health is StorageHealthReady && snap.habitById(payload) != null) {
       _router.go(Routes.home);
-      unawaited(_router.push(Routes.habitDetail(habitId)));
+      unawaited(_router.push(Routes.habitDetail(payload)));
     } else {
       _router.go(Routes.home);
     }

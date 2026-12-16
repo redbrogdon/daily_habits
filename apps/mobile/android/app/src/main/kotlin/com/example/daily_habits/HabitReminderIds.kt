@@ -11,11 +11,24 @@ object HabitReminderIds {
     /** Explicit broadcast action for firing a scheduled reminder/nudge/post-snooze alarm. */
     const val ACTION_FIRE_REMINDER = "com.example.daily_habits.action.FIRE_REMINDER"
 
+    /** Explicit broadcast action for firing the single daily end-of-day reminder alarm. */
+    const val ACTION_FIRE_END_OF_DAY_REMINDER =
+        "com.example.daily_habits.action.FIRE_END_OF_DAY_REMINDER"
+
     /** Explicit broadcast action for handling notification action buttons. */
     const val ACTION_NOTIFICATION_ACTION = "com.example.daily_habits.action.NOTIFICATION_ACTION"
 
-    /** Intent extra carrying the validated target habit ID. */
+    /** Intent extra carrying the validated target habit ID or end-of-day tap payload. */
     const val EXTRA_HABIT_ID = "extra_habit_id"
+
+    /** Reserved tap payload identifying the daily end-of-day reminder (never matches habit IDs). */
+    const val END_OF_DAY_PAYLOAD = "daily_habits:end_of_day"
+
+    /** Deterministic notification/alarm ID reserved for the daily end-of-day reminder (< 8). */
+    const val END_OF_DAY_ALARM_AND_NOTIFICATION_ID = 1
+
+    /** Deterministic PendingIntent request code for tapping the end-of-day notification (< 8). */
+    const val END_OF_DAY_CONTENT_TAP_REQUEST_CODE = 2
 
     /** Intent extra carrying the semantic trigger kind (`initial`, `nudge`, `post_snooze`). */
     const val EXTRA_TRIGGER_KIND = "extra_trigger_kind"
@@ -52,6 +65,13 @@ object HabitReminderIds {
             return false
         }
         return HABIT_ID_REGEX.matches(raw)
+    }
+
+    /**
+     * Validates whether [raw] is either a valid habit ID or [END_OF_DAY_PAYLOAD].
+     */
+    fun isValidTapPayload(raw: String?): Boolean {
+        return raw == END_OF_DAY_PAYLOAD || isValidHabitId(raw)
     }
 
     /**

@@ -1387,5 +1387,81 @@ void main() {
       check(await fake.archiveHabit(firstId)).isA<Ok<Habit>>();
       check(fake.snapshot.value.isSkippedOn(firstId, today)).isFalse;
     });
+
+    test('persists HabitSettings.endOfDayReminder across reload, supports '
+        'clearing back to null, and rejects invalid hour/minute', () async {
+      final DateTime now = DateTime.utc(2026, 6, 15, 9, 0);
+      final FakeLocalStorageService storage = FakeLocalStorageService(
+        clock: () => now,
+      );
+      final LocalHabitRepository repo = LocalHabitRepository(
+        storage: storage,
+        clock: () => now,
+      );
+      addTearDown(repo.dispose);
+      check(await repo.load()).isA<Ok<HabitStoreSnapshot>>();
+      check(repo.snapshot.value.settings.endOfDayReminder).isNull;
+
+      // Enable daily end-of-day reminder at 21:15.
+      final Result<HabitSettings> enabled = await repo.updateSettings(
+        repo.snapshot.value.settings.copyWith(
+          endOfDayReminder: const HabitReminder(hour: 21, minute: 15),
+        ),
+      );
+      check(enabled)
+          .isA<Ok<HabitSettings>>()
+          .has('value', (Ok<HabitSettings> r) => r.value.endOfDayReminder)
+          .equals(const HabitReminder(hour: 21, minute: 15));
+
+      // Reload from storage to confirm disk round-trip.
+      final LocalHabitRepository reloaded = LocalHabitRepository(
+        storage: storage,
+        clock: () => now,
+      );
+      addTearDown(reloaded.dispose);
+      check(await reloaded.load()).isA<Ok<HabitStoreSnapshot>>();
+      check(reloaded.snapshot.value.settings.endOfDayReminder)
+          .equals(const HabitReminder(hour: 21, minute: 15));
+
+      // Clear end-of-day reminder explicitly via copyWith(endOfDayReminder: null).
+      final Result<HabitSettings> cleared = await reloaded.updateSettings(
+        reloaded.snapshot.value.settings.copyWith(endOfDayReminder: null),
+      );
+      check(cleared)
+          .isA<Ok<HabitSettings>>()
+          .has('value', (Ok<HabitSettings> r) => r.value.endOfDayReminder)
+          .isNull;
+      check(reloaded.snapshot.value.settings.endOfDayReminder).isNull;
+
+      // Out-of-range hour/minute rejected by both LocalHabitRepository & FakeHabitRepository.
+      final FakeHabitRepository fakeRepo = FakeHabitRepository(
+        clock: () => now,
+      );
+      addTearDown(fakeRepo.dispose);
+      for (final HabitReminder badReminder in const <HabitReminder>[
+        HabitReminder(hour: -1, minute: 0),
+        HabitReminder(hour: 24, minute: 0),
+        HabitReminder(hour: 20, minute: -1),
+        HabitReminder(hour: 20, minute: 60),
+      ]) {
+        for (final HabitRepository target in <HabitRepository>[
+          reloaded,
+          fakeRepo,
+        ]) {
+          final Result<HabitSettings> err = await target.updateSettings(
+            HabitSettings(
+              lastKnownTimezone: 'UTC',
+              endOfDayReminder: badReminder,
+            ),
+          );
+          check(err)
+              .isA<Error<HabitSettings>>()
+              .has('error', (Error<HabitSettings> e) => e.error)
+              .isA<AppException>()
+              .has('code', (AppException ex) => ex.code)
+              .equals(DomainErrorCode.storageWriteFailed);
+        }
+      }
+    });
   });
 }

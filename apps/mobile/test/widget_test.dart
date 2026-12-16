@@ -6,6 +6,7 @@ import 'package:daily_habits/data/services/local_storage_service.dart';
 import 'package:daily_habits/data/services/reminder_notification_service.dart';
 import 'package:daily_habits/domain/models/habit.dart';
 import 'package:daily_habits/domain/models/local_date.dart';
+import 'package:daily_habits/routing/routes.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -259,6 +260,112 @@ void main() {
             .equals(initialReconcileCount + 1);
         check(repository.snapshot.value.settings.lastKnownTimezone)
             .equals('America/Los_Angeles');
+      },
+    );
+
+    testWidgets(
+      'navigates directly to Today screen when tapping end-of-day reminder '
+      'and reconciles endOfDayReminder on startup and resume',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final DateTime now = DateTime(2026, 6, 15, 20, 5);
+        final Habit habit = Habit(
+          id: 'habit-eod-check',
+          title: 'Evening stretch',
+          note: '',
+          schedule: const HabitSchedule.daily(),
+          reminder: null,
+          sortOrder: 0,
+          isArchived: false,
+          createdAt: now.toUtc(),
+          updatedAt: now.toUtc(),
+          archivedAt: null,
+        );
+        final FakeHabitRepository repository = FakeHabitRepository(
+          initialHabits: <Habit>[habit],
+          clock: () => now,
+        );
+        await repository.updateSettings(
+          repository.snapshot.value.settings.copyWith(
+            endOfDayReminder: const HabitReminder(hour: 20, minute: 0),
+          ),
+        );
+        final FakeReminderNotificationService reminderService =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.granted,
+            );
+
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: FakeLocalStorageService(),
+            habitRepository: repository,
+            reminderNotificationService: reminderService,
+            clock: () => now,
+            themeMode: ThemeMode.light,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Startup reconciled the configured end-of-day reminder.
+        check(reminderService.scheduledEndOfDayTrigger).isNotNull();
+        check(reminderService.scheduledEndOfDayTrigger!.hour).equals(20);
+        check(reminderService.scheduledEndOfDayTrigger!.minute).equals(0);
+        check(reminderService.reconcileEndOfDayReminders.last)
+            .equals(const HabitReminder(hour: 20, minute: 0));
+
+        // Navigate away from Today (to Settings tab), then tap the end-of-day reminder.
+        await tester.tap(find.text('Settings'));
+        await tester.pumpAndSettle();
+        check(find.text('Appearance').evaluate()).isNotEmpty;
+
+        reminderService.simulateEndOfDayNotificationTap();
+        await tester.pumpAndSettle();
+
+        // Lands directly on the Today screen showing active habits.
+        check(find.text('Today').evaluate()).isNotEmpty;
+        check(find.text('Evening stretch').evaluate()).isNotEmpty;
+        check(find.text('Appearance').evaluate()).isEmpty;
+
+        // Tapping from a pushed sub-route (/habits/:id) also returns to Today.
+        reminderService.simulateNotificationTap(habit.id);
+        await tester.pumpAndSettle();
+        check(find.text('Current streak').evaluate()).isNotEmpty;
+
+        reminderService.simulateEndOfDayNotificationTap();
+        await tester.pumpAndSettle();
+        check(find.text('Today').evaluate()).isNotEmpty;
+        check(find.text('Evening stretch').evaluate()).isNotEmpty;
+        check(find.text('Current streak').evaluate()).isEmpty;
+
+        // Cold-start launch from end-of-day notification routes directly to Today
+        // even if initialLocation would otherwise open /settings.
+        final FakeReminderNotificationService coldStartReminders =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.granted,
+            );
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            key: UniqueKey(),
+            localStorageService: FakeLocalStorageService(),
+            habitRepository: repository,
+            reminderNotificationService: coldStartReminders,
+            clock: () => now,
+            themeMode: ThemeMode.light,
+            initialLocation: Routes.settings,
+          ),
+        );
+        // Simulate cold-start tap delivered during initialize.
+        coldStartReminders.simulateEndOfDayNotificationTap();
+        await tester.pumpAndSettle();
+        check(find.text('Today').evaluate()).isNotEmpty;
+        check(find.text('Evening stretch').evaluate()).isNotEmpty;
+        check(find.text('Appearance').evaluate()).isEmpty;
       },
     );
   });

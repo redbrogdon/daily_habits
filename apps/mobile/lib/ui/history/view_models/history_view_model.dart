@@ -360,6 +360,7 @@ final class HistoryViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         nextSnapshot.activeHabits,
         resolvedTodayHabitIds: const <String>{},
+        endOfDayReminder: nextSnapshot.settings.endOfDayReminder,
       );
     }
     return result;

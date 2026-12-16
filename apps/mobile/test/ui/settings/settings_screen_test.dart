@@ -800,5 +800,283 @@ void main() {
         check(vm.themePresetId).equals(kDefaultThemePresetId);
       },
     );
+
+    testWidgets(
+      'toggles end-of-day reminder, picks activation time, persists across '
+      'restart, handles write errors, renders at 320px/200%, and hides when unsupported',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final FakeLocalStorageService storage = FakeLocalStorageService(
+          clock: _mondayClock,
+        );
+        final FakeReminderNotificationService reminders =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.granted,
+            );
+
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: storage,
+            reminderNotificationService: reminders,
+            clock: _mondayClock,
+            initialLocation: Routes.settings,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Off by default; time picker button is hidden until enabled.
+        check(find.text('End-of-day reminder').evaluate()).isNotEmpty;
+        check(
+          find.textContaining('Off · Prompt yourself once a day').evaluate(),
+        ).isNotEmpty;
+        check(find.textContaining('Change time').evaluate()).isEmpty;
+
+        // Toggle end-of-day reminder on -> defaults to 8:00 PM and syncs.
+        final Finder switchTile = find.widgetWithText(
+          SwitchListTile,
+          'End-of-day reminder',
+        );
+        await tester.ensureVisible(switchTile);
+        await tester.pumpAndSettle();
+        await tester.tap(switchTile);
+        await tester.pumpAndSettle();
+
+        check(find.text('8:00 PM — Change time').evaluate()).isNotEmpty;
+        check(reminders.scheduledEndOfDayTrigger).isNotNull();
+        check(reminders.scheduledEndOfDayTrigger!.hour).equals(20);
+        check(reminders.scheduledEndOfDayTrigger!.minute).equals(0);
+
+        // Open time picker, switch to text input mode, set 9:30 PM, and confirm.
+        await tester.ensureVisible(find.text('8:00 PM — Change time'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('8:00 PM — Change time'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Switch to text input mode'));
+        await tester.pumpAndSettle();
+        final Finder inputs = find.byType(TextFormField);
+        await tester.enterText(inputs.at(0), '9');
+        await tester.enterText(inputs.at(1), '30');
+        await tester.tap(find.text('PM'));
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        check(find.text('9:30 PM — Change time').evaluate()).isNotEmpty;
+        check(reminders.scheduledEndOfDayTrigger).isNotNull();
+        check(reminders.scheduledEndOfDayTrigger!.hour).equals(21);
+        check(reminders.scheduledEndOfDayTrigger!.minute).equals(30);
+
+        // Cold restart against the same storage preserves 9:30 PM.
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            key: UniqueKey(),
+            localStorageService: storage,
+            reminderNotificationService: reminders,
+            clock: _mondayClock,
+            initialLocation: Routes.settings,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('9:30 PM — Change time'));
+        await tester.pumpAndSettle();
+        check(find.text('9:30 PM — Change time').evaluate()).isNotEmpty;
+
+        // Verify zero overflow at 320x568 & 200% text scaling while enabled.
+        tester.view.physicalSize = const Size(320, 568);
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 568),
+              textScaler: TextScaler.linear(2.0),
+            ),
+            child: DailyHabitsApp(
+              key: UniqueKey(),
+              localStorageService: storage,
+              reminderNotificationService: reminders,
+              clock: _mondayClock,
+              initialLocation: Routes.settings,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('9:30 PM — Change time'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        check(tester.takeException()).isNull;
+
+        // Toggle back off at normal viewport and verify cancellation & persistence.
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            key: UniqueKey(),
+            localStorageService: storage,
+            reminderNotificationService: reminders,
+            clock: _mondayClock,
+            initialLocation: Routes.settings,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final Finder switchOff = find.widgetWithText(
+          SwitchListTile,
+          'End-of-day reminder',
+        );
+        await tester.ensureVisible(switchOff);
+        await tester.pumpAndSettle();
+        await tester.tap(switchOff);
+        await tester.pumpAndSettle();
+        check(find.textContaining('Change time').evaluate()).isEmpty;
+        check(reminders.scheduledEndOfDayTrigger).isNull;
+
+        // Unsupported reminders hides end-of-day section cleanly; write failure surfaces SnackBar.
+        final FakeHabitRepository unsupportedRepo = FakeHabitRepository(
+          clock: _mondayClock,
+        );
+        final SettingsViewModel unsupportedVm = SettingsViewModel(
+          habitRepository: unsupportedRepo,
+          reminderService: FakeReminderNotificationService(
+            permissionStatus: NotificationPermissionStatus.unsupported,
+          ),
+          clock: _mondayClock,
+        );
+        addTearDown(() {
+          unsupportedVm.dispose();
+          unsupportedRepo.dispose();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: SettingsScreen(
+              viewModel: unsupportedVm,
+              onOpenArchivedHabits: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        check(find.text('End-of-day reminder').evaluate()).isEmpty;
+
+        // Write error SnackBar when toggling fails.
+        final FakeHabitRepository writeFailRepo = FakeHabitRepository(
+          clock: _mondayClock,
+        );
+        final SettingsViewModel writeFailVm = SettingsViewModel(
+          habitRepository: writeFailRepo,
+          reminderService: FakeReminderNotificationService(
+            permissionStatus: NotificationPermissionStatus.granted,
+          ),
+          clock: _mondayClock,
+        );
+        addTearDown(() {
+          writeFailVm.dispose();
+          writeFailRepo.dispose();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: SettingsScreen(
+              viewModel: writeFailVm,
+              onOpenArchivedHabits: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        writeFailRepo.nextErrorCode = DomainErrorCode.storageWriteFailed;
+        final Finder failSwitch = find.widgetWithText(
+          SwitchListTile,
+          'End-of-day reminder',
+        );
+        await tester.ensureVisible(failSwitch);
+        await tester.pumpAndSettle();
+        await tester.tap(failSwitch);
+        await tester.pumpAndSettle();
+        check(
+          find
+              .text('Could not save your changes right now. Please try again.')
+              .evaluate(),
+        ).isNotEmpty;
+      },
+    );
+
+    testWidgets(
+      'preserves GoRouter stack when cancelling end-of-day time picker and '
+      'exposes SemanticsAction.tap on end-of-day controls',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final FakeHabitRepository repository = FakeHabitRepository(
+          initialSettings: const HabitSettings(
+            notificationsPermissionPrompted: true,
+            lastKnownTimezone: 'UTC',
+            endOfDayReminder: HabitReminder(hour: 20, minute: 0),
+          ),
+          clock: _mondayClock,
+        );
+        final FakeReminderNotificationService reminders =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.granted,
+            );
+
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: FakeLocalStorageService(),
+            habitRepository: repository,
+            reminderNotificationService: reminders,
+            clock: _mondayClock,
+            initialLocation: Routes.settings,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final Finder changeTimeBtn = find.text('8:00 PM — Change time');
+        await tester.ensureVisible(changeTimeBtn);
+        await tester.pumpAndSettle();
+
+        final SemanticsHandle semantics = tester.ensureSemantics();
+        try {
+          final Finder switchFinder = find.widgetWithText(
+            SwitchListTile,
+            'End-of-day reminder',
+          );
+          check(
+            tester
+                .getSemantics(switchFinder)
+                .getSemanticsData()
+                .hasAction(SemanticsAction.tap),
+          ).isTrue;
+          check(
+            tester
+                .getSemantics(changeTimeBtn)
+                .getSemanticsData()
+                .hasAction(SemanticsAction.tap),
+          ).isTrue;
+        } finally {
+          semantics.dispose();
+        }
+
+        // Open time picker and cancel -> GoRouter stays on /settings and time stays 20:00.
+        await tester.tap(changeTimeBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+
+        check(find.byType(SettingsScreen).evaluate()).isNotEmpty;
+        check(find.text('8:00 PM — Change time').evaluate()).isNotEmpty;
+        check(repository.snapshot.value.settings.endOfDayReminder)
+            .equals(const HabitReminder(hour: 20, minute: 0));
+      },
+    );
   });
 }

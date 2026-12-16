@@ -37,6 +37,15 @@ data class PendingActionRecord(
 )
 
 /**
+ * Ephemeral native daily end-of-day reminder wall-clock configuration persisted
+ * in `daily_habits_native_reminders` (`MODE_PRIVATE`).
+ */
+data class EndOfDayNativeRecord(
+    val hour: Int,
+    val minute: Int,
+)
+
+/**
  * `@Synchronized` ephemeral native reminder store backed by `MODE_PRIVATE`
  * `SharedPreferences` (`daily_habits_native_reminders`).
  *
@@ -49,6 +58,7 @@ object HabitReminderStore {
     private const val PREFS_NAME = "daily_habits_native_reminders"
     private const val KEY_HABITS_JSON = "habits_json"
     private const val KEY_PENDING_ACTIONS_JSON = "pending_actions_json"
+    private const val KEY_END_OF_DAY_JSON = "end_of_day_json"
     private const val SCHEMA_VERSION = 1
     private const val MAX_BYTES = 512 * 1024
     private const val MAX_HABITS = 200
@@ -243,6 +253,35 @@ object HabitReminderStore {
         if (remaining.size != current.size) {
             writePendingActionsLocked(sp, remaining)
         }
+    }
+
+    /** Returns the stored daily end-of-day reminder time, or `null` if disabled or corrupt. */
+    @Synchronized
+    fun getEndOfDayReminder(context: Context): EndOfDayNativeRecord? {
+        return readEndOfDayLocked(prefs(context))
+    }
+
+    /** Persists or clears the daily end-of-day reminder time in native storage. */
+    @Synchronized
+    fun setEndOfDayReminder(context: Context, record: EndOfDayNativeRecord?) {
+        val sp = prefs(context)
+        if (record == null) {
+            sp.edit().remove(KEY_END_OF_DAY_JSON).commit()
+            return
+        }
+        writeEndOfDayLocked(sp, record)
+    }
+
+    /**
+     * Parses and strictly validates an end-of-day reminder payload map from Dart.
+     */
+    fun parseDartEndOfDayPayload(raw: Map<*, *>): EndOfDayNativeRecord? {
+        val hour = (raw["hour"] as? Number)?.toInt() ?: return null
+        val minute = (raw["minute"] as? Number)?.toInt() ?: return null
+        if (hour !in 0..23 || minute !in 0..59) {
+            return null
+        }
+        return EndOfDayNativeRecord(hour = hour, minute = minute)
     }
 
     /**
@@ -566,6 +605,53 @@ object HabitReminderStore {
         val encoded = root.toString()
         if (encoded.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) {
             sp.edit().putString(KEY_PENDING_ACTIONS_JSON, encoded).commit()
+        }
+    }
+
+    private fun readEndOfDayLocked(sp: SharedPreferences): EndOfDayNativeRecord? {
+        return try {
+            val raw = sp.getString(KEY_END_OF_DAY_JSON, null) ?: return null
+            if (raw.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
+                sp.edit().remove(KEY_END_OF_DAY_JSON).commit()
+                return null
+            }
+            val root = JSONObject(raw)
+            if (root.optInt("schemaVersion", -1) != SCHEMA_VERSION) {
+                sp.edit().remove(KEY_END_OF_DAY_JSON).commit()
+                return null
+            }
+            if (!root.has("hour") || !root.has("minute")) {
+                sp.edit().remove(KEY_END_OF_DAY_JSON).commit()
+                return null
+            }
+            val hour = root.optInt("hour", -1)
+            val minute = root.optInt("minute", -1)
+            if (hour !in 0..23 || minute !in 0..59) {
+                sp.edit().remove(KEY_END_OF_DAY_JSON).commit()
+                return null
+            }
+            EndOfDayNativeRecord(hour = hour, minute = minute)
+        } catch (_: Exception) {
+            sp.edit().remove(KEY_END_OF_DAY_JSON).commit()
+            null
+        }
+    }
+
+    private fun writeEndOfDayLocked(
+        sp: SharedPreferences,
+        record: EndOfDayNativeRecord,
+    ) {
+        if (record.hour !in 0..23 || record.minute !in 0..59) {
+            return
+        }
+        val root = JSONObject().apply {
+            put("schemaVersion", SCHEMA_VERSION)
+            put("hour", record.hour)
+            put("minute", record.minute)
+        }
+        val encoded = root.toString()
+        if (encoded.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) {
+            sp.edit().putString(KEY_END_OF_DAY_JSON, encoded).commit()
         }
     }
 }

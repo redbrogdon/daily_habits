@@ -71,7 +71,7 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
             return
         }
-        if (!HabitReminderIds.isValidHabitId(rawHabitId) || rawHabitId == null) {
+        if (!HabitReminderIds.isValidTapPayload(rawHabitId) || rawHabitId == null) {
             return
         }
         // Clear extra so configuration changes do not replay the tap.

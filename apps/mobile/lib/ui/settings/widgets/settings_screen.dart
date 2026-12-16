@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../config/app_env.dart';
 import '../../../data/repositories/habit_repository.dart';
 import '../../../data/services/reminder_notification_service.dart';
+import '../../../domain/models/habit.dart';
 import '../../../domain/models/habit_settings.dart';
 import '../../../utils/result.dart';
 import '../../core/themes/app_theme.dart';
@@ -135,6 +136,41 @@ final class _SettingsScreenState extends State<SettingsScreen>
     }
   }
 
+  Future<void> _handleEndOfDayReminderChanged(bool enabled) async {
+    final Result<HabitSettings> result = await widget.viewModel
+        .setEndOfDayReminderEnabled(enabled: enabled);
+    if (!mounted) {
+      return;
+    }
+    if (result case Error<HabitSettings>(:final Exception error)) {
+      _showMessage(domainErrorToUiMessage(error));
+    }
+  }
+
+  Future<void> _handlePickEndOfDayTime() async {
+    final ModalRoute<Object?>? callerRoute = ModalRoute.of(context);
+    if (callerRoute != null && !callerRoute.isCurrent) {
+      return;
+    }
+    final HabitReminder current =
+        widget.viewModel.effectiveEndOfDayReminderTime;
+    final TimeOfDay? picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: current.hour, minute: current.minute),
+    );
+    if (picked == null || !mounted) {
+      return;
+    }
+    final Result<HabitSettings> result = await widget.viewModel
+        .setEndOfDayReminderTime(hour: picked.hour, minute: picked.minute);
+    if (!mounted) {
+      return;
+    }
+    if (result case Error<HabitSettings>(:final Exception error)) {
+      _showMessage(domainErrorToUiMessage(error));
+    }
+  }
+
   void _showMessage(String message) {
     showAppSnackBar(messenger: ScaffoldMessenger.of(context), message: message);
   }
@@ -159,6 +195,8 @@ final class _SettingsScreenState extends State<SettingsScreen>
                   onOpenThemePresetSheet: _openThemePresetSheet,
                   onRequestNotifications: _handleRequestNotifications,
                   onRequestExactAlarms: _handleRequestExactAlarms,
+                  onEndOfDayReminderChanged: _handleEndOfDayReminderChanged,
+                  onPickEndOfDayTime: _handlePickEndOfDayTime,
                   onOpenArchivedHabits: widget.onOpenArchivedHabits,
                   onOpenDesignSystem: widget.onOpenDesignSystem,
                 );
@@ -178,6 +216,8 @@ final class const _SettingsBody({
   required final VoidCallback onOpenThemePresetSheet,
   required final VoidCallback onRequestNotifications,
   required final VoidCallback onRequestExactAlarms,
+  required final ValueChanged<bool> onEndOfDayReminderChanged,
+  required final VoidCallback onPickEndOfDayTime,
   required final VoidCallback onOpenArchivedHabits,
   required final VoidCallback? onOpenDesignSystem,
 }) extends StatelessWidget {
@@ -251,8 +291,12 @@ final class const _SettingsBody({
               exactAlarmStatus: viewModel.exactAlarmStatus,
               currentTimezone: viewModel.currentTimezone,
               isRequestingPermission: viewModel.isRequestingPermission,
+              endOfDayReminder: viewModel.endOfDayReminder,
+              isUpdatingEndOfDayReminder: viewModel.isUpdatingEndOfDayReminder,
               onRequestNotifications: onRequestNotifications,
               onRequestExactAlarms: onRequestExactAlarms,
+              onEndOfDayReminderChanged: onEndOfDayReminderChanged,
+              onPickEndOfDayTime: onPickEndOfDayTime,
             ),
             SizedBox(height: tokens.spacingUnit * 2.5),
             const _SectionTitle(label: 'Habits & data'),
@@ -559,8 +603,12 @@ final class const _RemindersSettingsCard({
   required final ExactAlarmPermissionStatus exactAlarmStatus,
   required final String? currentTimezone,
   required final bool isRequestingPermission,
+  required final HabitReminder? endOfDayReminder,
+  required final bool isUpdatingEndOfDayReminder,
   required final VoidCallback onRequestNotifications,
   required final VoidCallback onRequestExactAlarms,
+  required final ValueChanged<bool> onEndOfDayReminderChanged,
+  required final VoidCallback onPickEndOfDayTime,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -744,6 +792,15 @@ final class const _RemindersSettingsCard({
           ],
           SizedBox(height: tokens.spacingUnit * 1.25),
           Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
+          SizedBox(height: tokens.spacingUnit * 0.75),
+          _EndOfDayReminderSection(
+            endOfDayReminder: endOfDayReminder,
+            isUpdating: isUpdatingEndOfDayReminder,
+            onChanged: onEndOfDayReminderChanged,
+            onPickTime: onPickEndOfDayTime,
+          ),
+          SizedBox(height: tokens.spacingUnit * 1.25),
+          Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
           SizedBox(height: tokens.spacingUnit * 0.5),
           AppKeyValueRow(
             label: 'Timezone',
@@ -752,6 +809,57 @@ final class const _RemindersSettingsCard({
           ),
         ],
       ),
+    );
+  }
+}
+
+final class const _EndOfDayReminderSection({
+  required final HabitReminder? endOfDayReminder,
+  required final bool isUpdating,
+  required final ValueChanged<bool> onChanged,
+  required final VoidCallback onPickTime,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final AppDesignTokens tokens = AppDesignTokens.of(context);
+    final HabitReminder? configured = endOfDayReminder;
+    final bool enabled = configured != null;
+    final String subtitle = configured != null
+        ? '${formatReminderClock(context, configured)} · '
+              'Make sure you finish recording your habits for the day.'
+        : 'Off · Prompt yourself once a day to finish recording your habits.';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            'End-of-day reminder',
+            style: theme.textTheme.titleMedium,
+          ),
+          subtitle: Text(
+            subtitle,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          value: enabled,
+          onChanged: isUpdating ? null : onChanged,
+        ),
+        if (configured != null) ...<Widget>[
+          SizedBox(height: tokens.spacingUnit * 0.75),
+          AppButton(
+            label: '${formatReminderClock(context, configured)} — Change time',
+            leadingIcon: Icons.access_time,
+            variant: AppButtonVariant.outline,
+            expand: true,
+            onPressed: isUpdating ? null : onPickTime,
+          ),
+        ],
+      ],
     );
   }
 }
