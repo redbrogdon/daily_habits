@@ -265,87 +265,133 @@ void main() {
       },
     );
 
-    test(
-      'enforces raw title length, single-line title, note bounds, sortOrder, '
-      'strict UTC calendar dates, and timezone bounds',
-      () async {
-        // Multi-line title rejected even when short.
-        check(() => Habit.fromJson(_validHabitJson(title: 'Line 1\nLine 2')))
-            .throws<FormatException>();
-        check(() => Habit.fromJson(_validHabitJson(title: 'Line 1\rLine 2')))
-            .throws<FormatException>();
+    test('enforces raw title length, single-line title, note bounds, sortOrder, '
+        'strict UTC calendar dates, and timezone bounds', () async {
+      // Multi-line title rejected even when short.
+      check(() => Habit.fromJson(_validHabitJson(title: 'Line 1\nLine 2')))
+          .throws<FormatException>();
+      check(() => Habit.fromJson(_validHabitJson(title: 'Line 1\rLine 2')))
+          .throws<FormatException>();
 
-        // Raw title > 80 chars rejected even when whitespace pads it.
+      // Raw title > 80 chars rejected even when whitespace pads it.
+      check(
+        () => Habit.fromJson(_validHabitJson(title: '${' ' * 40}${'a' * 41}')),
+      ).throws<FormatException>();
+
+      // Raw note > 240 chars rejected.
+      check(() => Habit.fromJson(_validHabitJson(note: 'n' * 241)))
+          .throws<FormatException>();
+
+      // sortOrder bounds.
+      check(() => Habit.fromJson(_validHabitJson(sortOrder: -1)))
+          .throws<FormatException>();
+      check(() => Habit.fromJson(_validHabitJson(sortOrder: 1000001)))
+          .throws<FormatException>();
+
+      // Impossible Gregorian dates rejected in strict ISO validation.
+      check(
+        () => Habit.fromJson(
+          _validHabitJson(createdAtIso: '2026-02-30T08:00:00.000Z'),
+        ),
+      ).throws<FormatException>();
+      check(
+        () => StorageEnvelope.fromJson(<String, Object?>{
+          'schemaVersion': 1,
+          'updatedAtIso': '2026-04-31T00:00:00.000Z',
+          'payload': const <String, Object?>{},
+        }),
+      ).throws<FormatException>();
+
+      // Valid legacy 2-key HabitSettings JSON still decodes with defaults.
+      final HabitSettings legacySettings = HabitSettings.fromJson(
+        <String, Object?>{
+          'notificationsPermissionPrompted': true,
+          'lastKnownTimezone': 'UTC',
+        },
+      );
+      check(legacySettings.themeMode).equals(AppThemeMode.system);
+      check(legacySettings.themePresetId).equals(kDefaultThemePresetId);
+
+      // Control chars & oversized timezone rejected in HabitSettings.fromJson
+      // and updateSettings().
+      for (final String badTz in <String>[
+        '',
+        'America/New_York\nInjected',
+        'UTC\r\n',
+        'A' * 121,
+        ' UTC ',
+      ]) {
         check(
-          () =>
-              Habit.fromJson(_validHabitJson(title: '${' ' * 40}${'a' * 41}')),
-        ).throws<FormatException>();
-
-        // Raw note > 240 chars rejected.
-        check(() => Habit.fromJson(_validHabitJson(note: 'n' * 241)))
-            .throws<FormatException>();
-
-        // sortOrder bounds.
-        check(() => Habit.fromJson(_validHabitJson(sortOrder: -1)))
-            .throws<FormatException>();
-        check(() => Habit.fromJson(_validHabitJson(sortOrder: 1000001)))
-            .throws<FormatException>();
-
-        // Impossible Gregorian dates rejected in strict ISO validation.
-        check(
-          () => Habit.fromJson(
-            _validHabitJson(createdAtIso: '2026-02-30T08:00:00.000Z'),
-          ),
-        ).throws<FormatException>();
-        check(
-          () => StorageEnvelope.fromJson(<String, Object?>{
-            'schemaVersion': 1,
-            'updatedAtIso': '2026-04-31T00:00:00.000Z',
-            'payload': const <String, Object?>{},
+          () => HabitSettings.fromJson(<String, Object?>{
+            'notificationsPermissionPrompted': false,
+            'lastKnownTimezone': badTz,
           }),
         ).throws<FormatException>();
+      }
 
-        // Control chars & oversized timezone rejected in HabitSettings.fromJson
-        // and updateSettings().
-        for (final String badTz in <String>[
-          '',
-          'America/New_York\nInjected',
-          'UTC\r\n',
-          'A' * 121,
-          ' UTC ',
-        ]) {
-          check(
-            () => HabitSettings.fromJson(<String, Object?>{
-              'notificationsPermissionPrompted': false,
-              'lastKnownTimezone': badTz,
-            }),
-          ).throws<FormatException>();
-        }
+      // Invalid themeMode and themePresetId rejected in HabitSettings.fromJson.
+      for (final Object? badThemeMode in <Object?>['', 'sepia', 'LIGHT', 123]) {
+        check(
+          () => HabitSettings.fromJson(<String, Object?>{
+            'notificationsPermissionPrompted': false,
+            'lastKnownTimezone': 'UTC',
+            'themeMode': badThemeMode,
+          }),
+        ).throws<FormatException>();
+      }
+      for (final Object? badPresetId in <Object?>[
+        '',
+        'Nordic_Calm',
+        'nordic-calm\n',
+        'a' * 49,
+        42,
+      ]) {
+        check(
+          () => HabitSettings.fromJson(<String, Object?>{
+            'notificationsPermissionPrompted': false,
+            'lastKnownTimezone': 'UTC',
+            'themePresetId': badPresetId,
+          }),
+        ).throws<FormatException>();
+      }
 
-        final FakeLocalStorageService storage = FakeLocalStorageService(
-          clock: _fixedClock,
-        );
-        final LocalHabitRepository repo = LocalHabitRepository(
-          storage: storage,
-          clock: _fixedClock,
-        );
-        addTearDown(repo.dispose);
-        await repo.load();
+      final FakeLocalStorageService storage = FakeLocalStorageService(
+        clock: _fixedClock,
+      );
+      final LocalHabitRepository repo = LocalHabitRepository(
+        storage: storage,
+        clock: _fixedClock,
+      );
+      addTearDown(repo.dispose);
+      await repo.load();
 
-        final Result<HabitSettings> badUpdate = await repo.updateSettings(
-          const HabitSettings(
-            notificationsPermissionPrompted: false,
-            lastKnownTimezone: 'America/New_York\r\nBad',
-          ),
-        );
-        check(badUpdate)
-            .isA<Error<HabitSettings>>()
-            .has('error', (Error<HabitSettings> e) => e.error)
-            .isA<AppException>()
-            .has('code', (AppException a) => a.code)
-            .equals(DomainErrorCode.storageWriteFailed);
-      },
-    );
+      final Result<HabitSettings> badUpdate = await repo.updateSettings(
+        const HabitSettings(
+          notificationsPermissionPrompted: false,
+          lastKnownTimezone: 'America/New_York\r\nBad',
+        ),
+      );
+      check(badUpdate)
+          .isA<Error<HabitSettings>>()
+          .has('error', (Error<HabitSettings> e) => e.error)
+          .isA<AppException>()
+          .has('code', (AppException a) => a.code)
+          .equals(DomainErrorCode.storageWriteFailed);
+
+      final Result<HabitSettings> badPresetUpdate = await repo.updateSettings(
+        const HabitSettings(
+          notificationsPermissionPrompted: false,
+          lastKnownTimezone: 'UTC',
+          themePresetId: 'INVALID_PRESET!',
+        ),
+      );
+      check(badPresetUpdate)
+          .isA<Error<HabitSettings>>()
+          .has('error', (Error<HabitSettings> e) => e.error)
+          .isA<AppException>()
+          .has('code', (AppException a) => a.code)
+          .equals(DomainErrorCode.storageWriteFailed);
+    });
 
     test(
       'handles deeply nested JSON, non-string SharedPreferences TypeError, and '

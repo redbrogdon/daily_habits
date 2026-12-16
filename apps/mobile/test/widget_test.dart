@@ -112,14 +112,21 @@ void main() {
         check(find.text("Marked 'Morning stretch' done").evaluate()).isEmpty;
         check(find.text('Undo').evaluate()).isEmpty;
 
-        // Switch to History and Manage tabs via NavigationBar.
+        // Switch to History and Settings tabs via NavigationBar.
         await tester.tap(find.text('History'));
         await tester.pumpAndSettle();
         check(find.text('June 2026').evaluate()).isNotEmpty;
 
-        await tester.tap(find.text('Manage'));
+        await tester.tap(find.text('Settings'));
         await tester.pumpAndSettle();
-        check(find.text('Active (1)').evaluate()).isNotEmpty;
+        check(find.text('Appearance').evaluate()).isNotEmpty;
+        await tester.scrollUntilVisible(
+          find.text('1 active · 0 archived'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        check(find.text('Archived habits').evaluate()).isNotEmpty;
+        check(find.text('1 active · 0 archived').evaluate()).isNotEmpty;
       },
     );
 

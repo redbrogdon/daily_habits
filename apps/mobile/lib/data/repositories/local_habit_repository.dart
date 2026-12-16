@@ -616,7 +616,8 @@ final class LocalHabitRepository implements HabitRepository {
       }
 
       final String? rawTimezone = settings.lastKnownTimezone;
-      if (rawTimezone != null && !isValidTimezoneIdentifier(rawTimezone)) {
+      if ((rawTimezone != null && !isValidTimezoneIdentifier(rawTimezone)) ||
+          !isValidThemePresetId(settings.themePresetId)) {
         return Result<HabitSettings>.error(
           AppException.fromCode(DomainErrorCode.storageWriteFailed),
         );

@@ -18,7 +18,7 @@ import 'package:daily_habits/ui/habit_detail/view_models/habit_detail_view_model
 import 'package:daily_habits/ui/habit_detail/widgets/habit_detail_screen.dart';
 import 'package:daily_habits/ui/history/view_models/history_view_model.dart';
 import 'package:daily_habits/ui/history/widgets/history_screen.dart';
-import 'package:daily_habits/ui/manage/view_models/manage_view_model.dart';
+import 'package:daily_habits/ui/settings/view_models/settings_view_model.dart';
 import 'package:daily_habits/ui/shared/habit_checkin_toggle.dart';
 import 'package:daily_habits/ui/shared/habit_skip_toggle.dart';
 import 'package:daily_habits/ui/today/view_models/today_view_model.dart';
@@ -88,14 +88,14 @@ void main() {
           reminderService: reminders,
           clock: _fixedMonday,
         );
-        final ManageViewModel manageVm = ManageViewModel(
+        final SettingsViewModel settingsVm = SettingsViewModel(
           habitRepository: repository,
           reminderService: reminders,
           clock: _fixedMonday,
         );
         addTearDown(() {
           viewModel.dispose();
-          manageVm.dispose();
+          settingsVm.dispose();
           repository.dispose();
         });
 
@@ -117,7 +117,7 @@ void main() {
         check(find.text('1 of 2 done').evaluate()).isNotEmpty;
         check(find.text('50%').evaluate()).isNotEmpty;
         check(find.text('8d streak').evaluate()).isNotEmpty;
-        check(manageVm.streakSummaryFor(h1).currentStreak).equals(8);
+        check(settingsVm.streakSummaryFor(h1).currentStreak).equals(8);
 
         // Expand "Not scheduled today" and verify still only 2 HabitSkipToggles.
         await tester.tap(find.text('Not scheduled today (1)'));
@@ -145,10 +145,10 @@ void main() {
               .first
               .isSkipped,
         ).isTrue;
-        // Streak pill drops immediately (currentStreak == 0) on Today & Manage.
+        // Streak pill drops immediately (currentStreak == 0) on Today & Settings.
         check(find.text('8d streak').evaluate()).isEmpty;
-        check(manageVm.streakSummaryFor(h1).currentStreak).equals(0);
-        check(manageVm.streakSummaryFor(h1).bestStreak).equals(8);
+        check(settingsVm.streakSummaryFor(h1).currentStreak).equals(0);
+        check(settingsVm.streakSummaryFor(h1).bestStreak).equals(8);
         // _DailyProgressCard stays strictly unchanged (no "1 skipped" badge).
         check(find.text('1 of 2 done').evaluate()).isNotEmpty;
         check(find.text('50%').evaluate()).isNotEmpty;

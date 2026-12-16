@@ -20,7 +20,7 @@ import 'routing/app_router.dart';
 import 'routing/routes.dart';
 import 'ui/core/themes/app_theme.dart';
 import 'ui/history/view_models/history_view_model.dart';
-import 'ui/manage/view_models/manage_view_model.dart';
+import 'ui/settings/view_models/settings_view_model.dart';
 import 'ui/today/view_models/today_view_model.dart';
 import 'utils/result.dart';
 
@@ -42,8 +42,8 @@ final class const DailyHabitsApp({
   /// Optional deterministic clock override for testing date rollovers.
   final DateTime Function()? clock,
 
-  /// Optional theme mode override (defaults to system preference).
-  final ThemeMode themeMode = ThemeMode.system,
+  /// Optional theme mode override (defaults to persisted [HabitSettings]).
+  final ThemeMode? themeMode,
 
   /// Initial route path opened when launching the router.
   final String initialLocation = Routes.home,
@@ -65,7 +65,7 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
   late final NotificationActionBridge _notificationActionBridge;
   late final TodayViewModel _todayViewModel;
   late final HistoryViewModel _historyViewModel;
-  late final ManageViewModel _manageViewModel;
+  late final SettingsViewModel _settingsViewModel;
   late final GoRouter _router;
 
   NotificationPermissionStatus _lastObservedPermission =
@@ -112,7 +112,7 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
       reminderService: _reminderService,
       clock: _clock,
     );
-    _manageViewModel = ManageViewModel(
+    _settingsViewModel = SettingsViewModel(
       habitRepository: _habitRepository,
       reminderService: _reminderService,
       clock: _clock,
@@ -123,7 +123,7 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
       reminderService: _reminderService,
       todayViewModel: _todayViewModel,
       historyViewModel: _historyViewModel,
-      manageViewModel: _manageViewModel,
+      settingsViewModel: _settingsViewModel,
       clock: _clock,
       initialLocation: widget.initialLocation,
     );
@@ -677,12 +677,18 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
     _router.dispose();
     _todayViewModel.dispose();
     _historyViewModel.dispose();
-    _manageViewModel.dispose();
+    _settingsViewModel.dispose();
     if (_ownsHabitRepository) {
       _habitRepository.dispose();
     }
     super.dispose();
   }
+
+  ThemeMode _toFlutterThemeMode(AppThemeMode mode) => switch (mode) {
+    AppThemeMode.system => ThemeMode.system,
+    AppThemeMode.light => ThemeMode.light,
+    AppThemeMode.dark => ThemeMode.dark,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -691,13 +697,22 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
       habitRepository: _habitRepository,
       reminderNotificationService: _reminderService,
       clock: _clock,
-      child: MaterialApp.router(
-        title: AppEnv.appDisplayName,
-        debugShowCheckedModeBanner: false,
-        themeMode: widget.themeMode,
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
-        routerConfig: _router,
+      child: ValueListenableBuilder<HabitStoreSnapshot>(
+        valueListenable: _habitRepository.snapshot,
+        builder: (BuildContext context, HabitStoreSnapshot snap, Widget? _) {
+          final ThemeMode resolvedThemeMode =
+              widget.themeMode ?? _toFlutterThemeMode(snap.settings.themeMode);
+          final String presetId = snap.settings.themePresetId;
+
+          return MaterialApp.router(
+            title: AppEnv.appDisplayName,
+            debugShowCheckedModeBanner: false,
+            themeMode: resolvedThemeMode,
+            theme: AppTheme.light(presetId: presetId),
+            darkTheme: AppTheme.dark(presetId: presetId),
+            routerConfig: _router,
+          );
+        },
       ),
     );
   }
