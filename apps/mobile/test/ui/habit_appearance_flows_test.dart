@@ -19,8 +19,9 @@ import 'package:daily_habits/ui/habit_detail/widgets/habit_detail_screen.dart';
 import 'package:daily_habits/ui/habit_detail/widgets/habit_form_screen.dart';
 import 'package:daily_habits/ui/history/view_models/history_view_model.dart';
 import 'package:daily_habits/ui/history/widgets/history_screen.dart';
-import 'package:daily_habits/ui/manage/view_models/manage_view_model.dart';
-import 'package:daily_habits/ui/manage/widgets/manage_screen.dart';
+import 'package:daily_habits/ui/settings/view_models/settings_view_model.dart';
+import 'package:daily_habits/ui/settings/widgets/archived_habits_screen.dart';
+import 'package:daily_habits/ui/settings/widgets/settings_screen.dart';
 import 'package:daily_habits/ui/shared/habit_calendar_widgets.dart';
 import 'package:daily_habits/ui/shared/habit_checkin_toggle.dart';
 import 'package:daily_habits/ui/today/view_models/today_view_model.dart';
@@ -460,8 +461,8 @@ void main() {
     );
 
     testWidgets(
-      'ManageScreen shows active colored badges and muted archived badges with '
-      'Archived status badge; HabitDetailScreen shows large badge',
+      'ArchivedHabitsScreen shows muted archived badges with Archived status '
+      'badge; HabitDetailScreen shows large badge',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 844);
@@ -490,47 +491,35 @@ void main() {
           initialHabits: <Habit>[activeHabit, archivedHabit],
           clock: _fixedMonday,
         );
-        final ManageViewModel manageVm = ManageViewModel(
+        final SettingsViewModel settingsVm = SettingsViewModel(
           habitRepository: repository,
           reminderService: FakeReminderNotificationService(),
           clock: _fixedMonday,
         );
         addTearDown(() {
-          manageVm.dispose();
+          settingsVm.dispose();
           repository.dispose();
         });
 
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light(),
-            home: ManageScreen(
-              viewModel: manageVm,
-              onCreateHabit: () {},
+            home: ArchivedHabitsScreen(
+              viewModel: settingsVm,
+              onBack: () {},
               onOpenHabitDetail: (_) {},
-              onEditHabit: (_) {},
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        // Active habit shows colored medium badge (muted: false).
-        final HabitIconBadge activeBadge = tester.widget<HabitIconBadge>(
-          find.byType(HabitIconBadge),
-        );
-        check(activeBadge.icon).equals(HabitIcon.diet);
-        check(activeBadge.color).equals(HabitColor.olive);
-        check(activeBadge.size).equals(HabitIconBadgeSize.medium);
-        check(activeBadge.muted).isFalse;
-
-        // Switch to Archived filter -> muted badge + explicit Archived badge.
-        await tester.tap(find.widgetWithText(ChoiceChip, 'Archived (1)'));
-        await tester.pumpAndSettle();
-
+        // Archived habit shows muted medium badge + explicit Archived badge.
         final HabitIconBadge archivedBadge = tester.widget<HabitIconBadge>(
           find.byType(HabitIconBadge),
         );
         check(archivedBadge.icon).equals(HabitIcon.paperwork);
         check(archivedBadge.color).equals(HabitColor.terracotta);
+        check(archivedBadge.size).equals(HabitIconBadgeSize.medium);
         check(archivedBadge.muted).isTrue;
         check(find.widgetWithText(AppStatusBadge, 'Archived').evaluate())
             .isNotEmpty;
@@ -613,7 +602,7 @@ void main() {
     testWidgets(
       'Edit mode hydrates saved appearance cleanly, prompts Discard changes '
       'on Cancel/back when only color changes, and propagates saved edits '
-      'across Detail, Today, History, and Manage',
+      'across Detail, Today, History, and Settings',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 960);
@@ -713,14 +702,16 @@ void main() {
         check(historyBadge.icon).equals(HabitIcon.medication);
         check(historyBadge.color).equals(HabitColor.teal);
 
-        // Switch to Manage -> active card reflects Medication + Teal.
-        await tester.tap(find.text('Manage'));
+        // Switch to Settings -> shows Appearance & Archived habits entry.
+        await tester.tap(find.text('Settings'));
         await tester.pumpAndSettle();
-        final HabitIconBadge manageBadge = tester.widget<HabitIconBadge>(
-          find.byType(HabitIconBadge),
+        check(find.text('Appearance').evaluate()).isNotEmpty;
+        await tester.scrollUntilVisible(
+          find.text('Archived habits'),
+          200,
+          scrollable: find.byType(Scrollable).first,
         );
-        check(manageBadge.icon).equals(HabitIcon.medication);
-        check(manageBadge.color).equals(HabitColor.teal);
+        check(find.text('Archived habits').evaluate()).isNotEmpty;
       },
     );
 
@@ -972,8 +963,8 @@ void main() {
     );
 
     testWidgets(
-      'UI reordering on Today and archiving/restoring on Manage preserve icon '
-      'and color; disabled pickers reject taps',
+      'UI reordering on Today and archiving/restoring in Archived Habits '
+      'preserve icon and color; disabled pickers reject taps',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 844);
@@ -1005,14 +996,14 @@ void main() {
           reminderService: FakeReminderNotificationService(),
           clock: _fixedMonday,
         );
-        final ManageViewModel manageVm = ManageViewModel(
+        final SettingsViewModel settingsVm = SettingsViewModel(
           habitRepository: repository,
           reminderService: FakeReminderNotificationService(),
           clock: _fixedMonday,
         );
         addTearDown(() {
           todayVm.dispose();
-          manageVm.dispose();
+          settingsVm.dispose();
           repository.dispose();
         });
 
@@ -1043,23 +1034,18 @@ void main() {
         check(reorderedBadges[1].icon).equals(HabitIcon.walk);
         check(reorderedBadges[1].color).equals(HabitColor.ocean);
 
-        // Archive & Restore on Manage -> muted while archived, colored when restored.
+        // Archive & Restore via ArchivedHabitsScreen -> muted while archived, colored when restored.
+        await repository.archiveHabit(dietHabit.id);
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light(),
-            home: ManageScreen(
-              viewModel: manageVm,
-              onCreateHabit: () {},
+            home: ArchivedHabitsScreen(
+              viewModel: settingsVm,
+              onBack: () {},
               onOpenHabitDetail: (_) {},
-              onEditHabit: (_) {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.byIcon(Icons.archive_outlined).first);
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(ChoiceChip, 'Archived (1)'));
         await tester.pumpAndSettle();
 
         final HabitIconBadge mutedBadge = tester.widget<HabitIconBadge>(
@@ -1071,7 +1057,18 @@ void main() {
 
         await tester.tap(find.text('Restore'));
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(ChoiceChip, 'Active (2)'));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: TodayScreen(
+              viewModel: todayVm,
+              onCreateHabit: () {},
+              onOpenHabitDetail: (_) {},
+              onViewArchivedHabits: () {},
+            ),
+          ),
+        );
         await tester.pumpAndSettle();
 
         final List<HabitIconBadge> restoredBadges = tester
@@ -1130,7 +1127,8 @@ void main() {
 
     testWidgets(
       '320px compact width at 200% text scaling reflows cleanly with zero '
-      'overflows across Today, History, Manage, Habit Detail, and Habit Form',
+      'overflows across Today, History, Settings, Archived Habits, '
+      'Habit Detail, and Habit Form',
       (WidgetTester tester) async {
         const List<ScreenViewportVariant> narrow200Variants =
             <ScreenViewportVariant>[
@@ -1157,8 +1155,17 @@ void main() {
           color: HabitColor.terracotta,
           sortOrder: 0,
         );
+        final Habit archivedHabit = _buildHabit(
+          id: 'h_narrow_archived',
+          title:
+              'Very long archived evening habit name for narrow scaling test',
+          icon: HabitIcon.reading,
+          color: HabitColor.ocean,
+          sortOrder: 1,
+          archivedAt: DateTime.utc(2026, 6, 10, 8, 0),
+        );
         final FakeHabitRepository repository = FakeHabitRepository(
-          initialHabits: <Habit>[activeHabit],
+          initialHabits: <Habit>[activeHabit, archivedHabit],
           initialCompletions: <LocalDate, Set<String>>{
             const LocalDate(year: 2026, month: 6, day: 15): <String>{
               'h_narrow',
@@ -1178,7 +1185,7 @@ void main() {
           reminderService: reminders,
           clock: _fixedMonday,
         );
-        final ManageViewModel manageVm = ManageViewModel(
+        final SettingsViewModel settingsVm = SettingsViewModel(
           habitRepository: repository,
           reminderService: reminders,
           clock: _fixedMonday,
@@ -1197,7 +1204,7 @@ void main() {
         addTearDown(() {
           todayVm.dispose();
           historyVm.dispose();
-          manageVm.dispose();
+          settingsVm.dispose();
           detailVm.dispose();
           formVm.dispose();
           repository.dispose();
@@ -1236,11 +1243,24 @@ void main() {
             themeMode: mode,
             theme: AppTheme.light(),
             darkTheme: AppTheme.dark(),
-            home: ManageScreen(
-              viewModel: manageVm,
-              onCreateHabit: () {},
+            home: SettingsScreen(
+              viewModel: settingsVm,
+              onOpenArchivedHabits: () {},
+            ),
+          ),
+          variants: narrow200Variants,
+        );
+
+        await pumpScreenMatrix(
+          tester,
+          (ThemeMode mode) => MaterialApp(
+            themeMode: mode,
+            theme: AppTheme.light(),
+            darkTheme: AppTheme.dark(),
+            home: ArchivedHabitsScreen(
+              viewModel: settingsVm,
+              onBack: () {},
               onOpenHabitDetail: (_) {},
-              onEditHabit: (_) {},
             ),
           ),
           variants: narrow200Variants,

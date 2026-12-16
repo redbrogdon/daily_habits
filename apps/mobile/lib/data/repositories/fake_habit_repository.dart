@@ -751,6 +751,11 @@ final class FakeHabitRepository implements HabitRepository {
         AppException.fromCode(DomainErrorCode.storageWriteFailed),
       );
     }
+    if (!isValidThemePresetId(settings.themePresetId)) {
+      return Result<HabitSettings>.error(
+        AppException.fromCode(DomainErrorCode.storageWriteFailed),
+      );
+    }
     final HabitStoreSnapshot current = _snapshot.value;
     _snapshot.value = HabitStoreSnapshot(
       health: const StorageHealthReady(),

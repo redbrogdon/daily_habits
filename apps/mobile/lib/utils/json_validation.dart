@@ -80,3 +80,9 @@ bool isValidTimezoneIdentifier(String raw) {
   }
   return true;
 }
+
+final RegExp _themePresetIdPattern = RegExp(r'^[a-z0-9-]{1,40}$');
+
+/// Validates a persisted theme preset slug [raw], permitting only lowercase
+/// ASCII letters, digits, and hyphens within `1..40` characters.
+bool isValidThemePresetId(String raw) => _themePresetIdPattern.hasMatch(raw);

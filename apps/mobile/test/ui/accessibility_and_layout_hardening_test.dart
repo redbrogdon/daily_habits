@@ -20,8 +20,7 @@ import 'package:daily_habits/ui/habit_detail/widgets/habit_detail_screen.dart';
 import 'package:daily_habits/ui/habit_detail/widgets/habit_form_screen.dart';
 import 'package:daily_habits/ui/history/view_models/history_view_model.dart';
 import 'package:daily_habits/ui/history/widgets/history_screen.dart';
-import 'package:daily_habits/ui/manage/view_models/manage_view_model.dart';
-import 'package:daily_habits/ui/manage/widgets/manage_screen.dart';
+import 'package:daily_habits/ui/settings/view_models/settings_view_model.dart';
 import 'package:daily_habits/ui/shared/habit_calendar_widgets.dart';
 import 'package:daily_habits/ui/shared/habit_checkin_toggle.dart';
 import 'package:daily_habits/ui/shared/habit_skip_toggle.dart';
@@ -145,71 +144,6 @@ void main() {
           check(size.width).isGreaterOrEqual(48.0);
           check(size.height).isGreaterOrEqual(48.0);
         }
-      },
-    );
-
-    testWidgets(
-      'ManageScreen emits SemanticsService announcement on accessible reorder',
-      (WidgetTester tester) async {
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(390, 844);
-        addTearDown(() {
-          tester.view.resetPhysicalSize();
-          tester.view.resetDevicePixelRatio();
-        });
-
-        final List<String> announcements = <String>[];
-        tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<
-          Object?
-        >(SystemChannels.accessibility, (Object? message) async {
-          if (message is Map<Object?, Object?> &&
-              message['type'] == 'announce') {
-            final Object? data = message['data'];
-            if (data is Map<Object?, Object?> && data['message'] is String) {
-              announcements.add(data['message']! as String);
-            }
-          }
-          return null;
-        });
-        addTearDown(() {
-          tester.binding.defaultBinaryMessenger
-              .setMockDecodedMessageHandler<Object?>(
-                SystemChannels.accessibility,
-                null,
-              );
-        });
-
-        final FakeHabitRepository repository = FakeHabitRepository(
-          initialHabits: <Habit>[
-            _sampleHabit(id: 'h1', title: 'First habit', sortOrder: 0),
-            _sampleHabit(id: 'h2', title: 'Second habit', sortOrder: 1),
-          ],
-          clock: _fixedMonday,
-        );
-        final ManageViewModel manageVm = ManageViewModel(
-          habitRepository: repository,
-          reminderService: FakeReminderNotificationService(),
-          clock: _fixedMonday,
-        );
-        addTearDown(manageVm.dispose);
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: AppTheme.light(),
-            home: ManageScreen(
-              viewModel: manageVm,
-              onCreateHabit: () {},
-              onOpenHabitDetail: (_) {},
-              onEditHabit: (_) {},
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.byTooltip('Move First habit down'));
-        await tester.pumpAndSettle();
-
-        check(announcements).contains("Moved 'First habit' to position 2 of 2");
       },
     );
 
@@ -545,7 +479,7 @@ void main() {
           reminderService: reminders,
           clock: _fixedMonday,
         );
-        final ManageViewModel manageVm = ManageViewModel(
+        final SettingsViewModel settingsVm = SettingsViewModel(
           habitRepository: repository,
           reminderService: reminders,
           clock: _fixedMonday,
@@ -553,11 +487,11 @@ void main() {
 
         final Future<Object?> f1 = todayVm.retryLoad();
         final Future<Object?> f2 = historyVm.retryLoad();
-        final Future<Object?> f3 = manageVm.retryLoad();
+        final Future<Object?> f3 = settingsVm.retryLoad();
 
         todayVm.dispose();
         historyVm.dispose();
-        manageVm.dispose();
+        settingsVm.dispose();
 
         // Completing in-flight futures after dispose must not throw.
         await Future.wait<Object?>(<Future<Object?>>[f1, f2, f3]);

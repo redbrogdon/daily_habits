@@ -382,8 +382,9 @@ Future<bool?> showAppConfirmDialog({
     context: context,
     builder: (BuildContext dialogContext) {
       return AlertDialog(
+        scrollable: true,
         title: Text(title),
-        content: SingleChildScrollView(child: Text(message)),
+        content: Text(message),
         actions: <Widget>[
           AppButton(
             label: cancelLabel,

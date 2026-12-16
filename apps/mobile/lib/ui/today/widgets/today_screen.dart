@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,11 +34,8 @@ final class const TodayScreen({
   /// Callback navigating to Habit Detail (`/habits/:habitId`).
   required final ValueChanged<String> onOpenHabitDetail,
 
-  /// Callback navigating to archived habits (`/manage?filter=archived`).
+  /// Callback navigating to archived habits (`/settings/archived`).
   required final VoidCallback onViewArchivedHabits,
-
-  /// Optional debug-only callback opening `/dev/design-system`.
-  final VoidCallback? onOpenDesignSystem,
   super.key,
 }) extends StatelessWidget {
   /// Creates a [TodayScreen].
@@ -223,12 +219,6 @@ final class const TodayScreen({
                       isSelected: viewModel.isReorderControlsVisible,
                       onPressed: viewModel.toggleReorderControls,
                     ),
-                  if (kDebugMode && onOpenDesignSystem != null)
-                    AppIconButton(
-                      icon: Icons.palette_outlined,
-                      tooltip: 'Design System Workbench',
-                      onPressed: onOpenDesignSystem,
-                    ),
                   if (showAppBarNewButton)
                     Padding(
                       padding: const EdgeInsets.only(right: 12),
@@ -393,7 +383,7 @@ final class const _TodayBody({
                   title: 'No active habits',
                   description:
                       'Your habits are currently archived. Create a new habit '
-                      'or restore one from Manage.',
+                      'or restore one from Settings.',
                   actionLabel: 'Create a habit',
                   onAction: onCreateHabit,
                 ),

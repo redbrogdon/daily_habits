@@ -22,8 +22,9 @@ import 'package:daily_habits/ui/habit_detail/widgets/habit_detail_screen.dart';
 import 'package:daily_habits/ui/habit_detail/widgets/habit_form_screen.dart';
 import 'package:daily_habits/ui/history/view_models/history_view_model.dart';
 import 'package:daily_habits/ui/history/widgets/history_screen.dart';
-import 'package:daily_habits/ui/manage/view_models/manage_view_model.dart';
-import 'package:daily_habits/ui/manage/widgets/manage_screen.dart';
+import 'package:daily_habits/ui/settings/view_models/settings_view_model.dart';
+import 'package:daily_habits/ui/settings/widgets/archived_habits_screen.dart';
+import 'package:daily_habits/ui/settings/widgets/settings_screen.dart';
 import 'package:daily_habits/ui/shared/habit_calendar_widgets.dart';
 import 'package:daily_habits/ui/today/view_models/today_view_model.dart';
 import 'package:daily_habits/ui/today/widgets/today_screen.dart';
@@ -501,9 +502,8 @@ void main() {
     });
 
     testWidgets(
-      'ManageScreen supports note search, no-match clear, Move up, drag '
-      'reorder in both directions, and reminder cancel/reschedule on '
-      'archive/restore/delete',
+      'ArchivedHabitsScreen supports note search, no-match clear, and '
+      'reminder reschedule on restore',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 844);
@@ -518,6 +518,7 @@ void main() {
           note: 'Oatmeal and fruit',
           reminder: const HabitReminder(hour: 8, minute: 0),
           sortOrder: 0,
+          archivedAt: DateTime.utc(2026, 6, 10, 8, 0),
         );
         final Habit h2 = _habit(
           id: 'h2',
@@ -525,6 +526,7 @@ void main() {
           note: 'Vitamin D3 capsule',
           reminder: const HabitReminder(hour: 9, minute: 0),
           sortOrder: 1,
+          archivedAt: DateTime.utc(2026, 6, 11, 8, 0),
         );
 
         final FakeHabitRepository repository = FakeHabitRepository(
@@ -535,9 +537,8 @@ void main() {
             FakeReminderNotificationService(
               permissionStatus: NotificationPermissionStatus.granted,
             );
-        await reminderService.reconcileAll(<Habit>[h1, h2]);
 
-        final ManageViewModel viewModel = ManageViewModel(
+        final SettingsViewModel viewModel = SettingsViewModel(
           habitRepository: repository,
           reminderService: reminderService,
           clock: _fixedMonday,
@@ -549,48 +550,15 @@ void main() {
 
         await tester.pumpWidget(
           _themed(
-            ManageScreen(
+            ArchivedHabitsScreen(
               viewModel: viewModel,
-              onCreateHabit: () {},
+              onBack: () {},
               onOpenHabitDetail: (String _) {},
-              onEditHabit: (String _) {},
             ),
             ThemeMode.light,
           ),
         );
         await tester.pumpAndSettle();
-
-        // Test ReorderableListView.onReorderItem in both directions (0->1 and 1->0).
-        final ReorderableListView reorderable = tester.widget(
-          find.byType(ReorderableListView),
-        );
-        check(reorderable.onReorderItem).isNotNull();
-        reorderable.onReorderItem!(0, 1);
-        await tester.pumpAndSettle();
-        check(
-          repository.snapshot.value.activeHabits
-              .map((Habit h) => h.id)
-              .toList(),
-        ).deepEquals(<String>['h2', 'h1']);
-
-        reorderable.onReorderItem!(1, 0);
-        await tester.pumpAndSettle();
-        check(
-          repository.snapshot.value.activeHabits
-              .map((Habit h) => h.id)
-              .toList(),
-        ).deepEquals(<String>['h1', 'h2']);
-
-        // Move up on second item (h2) promotes it to index 0 and updates live announcement.
-        await tester.tap(find.byIcon(Icons.arrow_upward).last);
-        await tester.pumpAndSettle();
-        check(
-          repository.snapshot.value.activeHabits
-              .map((Habit h) => h.id)
-              .toList(),
-        ).deepEquals(<String>['h2', 'h1']);
-        check(viewModel.reorderAnnouncement)
-            .equals("Moved 'Vitamins' to position 1 of 2");
 
         // Search matches by note text ("Oatmeal").
         await tester.enterText(find.byType(TextField), 'Oatmeal');
@@ -598,34 +566,23 @@ void main() {
         check(find.text('Breakfast').evaluate()).isNotEmpty;
         check(find.text('Vitamins').evaluate()).isEmpty;
 
-        // Unmatched search shows "No matching habits" with "Clear search" CTA.
+        // Unmatched search shows "No matching archived habits" with "Clear search" CTA.
         await tester.enterText(find.byType(TextField), 'zzzz-no-match');
         await tester.pumpAndSettle();
-        check(find.text('No matching habits').evaluate()).isNotEmpty;
+        check(find.text('No matching archived habits').evaluate()).isNotEmpty;
         await tester.tap(find.text('Clear search'));
         await tester.pumpAndSettle();
         check(find.text('Vitamins').evaluate()).isNotEmpty;
 
-        // Archive first item (h2: Vitamins) -> cancels its reminder slot 0.
-        await tester.tap(find.byIcon(Icons.archive_outlined).first);
-        await tester.pumpAndSettle();
-        check(
-          reminderService.scheduledTriggers.containsKey(
-            notificationIdForHabitSlot(h2.id, 0),
-          ),
-        ).isFalse;
-
-        // Switch to Archived tab and tap Restore -> reschedules its reminder slot 0.
-        await tester.tap(find.text('Archived (1)'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Restore'));
+        // Tap Restore on first card (h2: Vitamins) -> reschedules its reminder slot 0.
+        await tester.tap(find.text('Restore').first);
         await tester.pumpAndSettle();
         check(
           reminderService.scheduledTriggers.containsKey(
             notificationIdForHabitSlot(h2.id, 0),
           ),
         ).isTrue;
-        check(find.text('Active (2)').evaluate()).isNotEmpty;
+        check(repository.snapshot.value.activeHabits.length).equals(1);
       },
     );
 
@@ -862,7 +819,7 @@ void main() {
         await tester.pumpAndSettle();
         check(find.text('Today').evaluate()).isNotEmpty;
 
-        // Deep link /manage?filter=archived opens directly on Archived segment.
+        // Deep link /settings/archived opens ArchivedHabitsScreen directly.
         await tester.pumpWidget(
           DailyHabitsApp(
             key: UniqueKey(),
@@ -871,7 +828,7 @@ void main() {
             reminderNotificationService: FakeReminderNotificationService(),
             clock: _fixedMonday,
             themeMode: ThemeMode.light,
-            initialLocation: Routes.manageWithFilter('archived'),
+            initialLocation: Routes.settingsArchived,
           ),
         );
         await tester.pumpAndSettle();
@@ -879,176 +836,168 @@ void main() {
       },
     );
 
-    testWidgets(
-      'renders all five screens with zero RenderFlex overflow at 320x568 '
-      'and 200% text scaling simultaneously',
-      (WidgetTester tester) async {
-        const List<ScreenViewportVariant> extremeVariants =
-            <ScreenViewportVariant>[
-              ScreenViewportVariant(
-                name: 'ultra-narrow-320x568-200pct-text-light',
-                logicalSize: Size(320, 568),
-                textScaleFactor: 2.0,
-                platform: TargetPlatform.iOS,
-              ),
-              ScreenViewportVariant(
-                name: 'ultra-narrow-320x568-200pct-text-dark',
-                logicalSize: Size(320, 568),
-                textScaleFactor: 2.0,
-                platform: TargetPlatform.android,
-                themeMode: ThemeMode.dark,
-              ),
-            ];
-
-        final Habit h1 = _habit(
-          id: 'h1',
-          title: 'Eat a healthy breakfast before starting work',
-          note: 'Oatmeal, berries, and water',
-          reminder: const HabitReminder(hour: 8, minute: 0),
-        );
-        final Habit h2 = _habit(
-          id: 'h2',
-          title: 'Take evening medication',
-          schedule: HabitSchedule.specificWeekdays(const <int>[1, 3, 5]),
-          sortOrder: 1,
-        );
-        final FakeHabitRepository repository = FakeHabitRepository(
-          initialHabits: <Habit>[h1, h2],
-          initialCompletions: <LocalDate, Set<String>>{
-            const LocalDate(year: 2026, month: 6, day: 15): <String>{'h1'},
-          },
-          clock: _fixedMonday,
-        );
-        final FakeReminderNotificationService reminderService =
-            FakeReminderNotificationService(
-              permissionStatus: NotificationPermissionStatus.denied,
-            );
-
-        final TodayViewModel todayVm = TodayViewModel(
-          habitRepository: repository,
-          reminderService: reminderService,
-          clock: _fixedMonday,
-        );
-        final HistoryViewModel historyVm = HistoryViewModel(
-          habitRepository: repository,
-          reminderService: reminderService,
-          clock: _fixedMonday,
-        );
-        final ManageViewModel manageVm = ManageViewModel(
-          habitRepository: repository,
-          reminderService: reminderService,
-          clock: _fixedMonday,
-        );
-        final HabitDetailViewModel detailVm = HabitDetailViewModel(
-          habitId: h1.id,
-          habitRepository: repository,
-          reminderService: reminderService,
-          clock: _fixedMonday,
-        );
-        final HabitFormViewModel formVm = HabitFormViewModel(
-          habitRepository: repository,
-          reminderService: reminderService,
-          habitId: h1.id,
-        );
-        addTearDown(() {
-          todayVm.dispose();
-          historyVm.dispose();
-          manageVm.dispose();
-          detailVm.dispose();
-          formVm.dispose();
-          repository.dispose();
-        });
-
-        await pumpScreenMatrix(
-          tester,
-          (ThemeMode mode) => _themed(
-            TodayScreen(
-              viewModel: todayVm,
-              onCreateHabit: () {},
-              onOpenHabitDetail: (String _) {},
-              onViewArchivedHabits: () {},
+    testWidgets('renders all screens with zero RenderFlex overflow at 320x568 '
+        'and 200% text scaling simultaneously', (WidgetTester tester) async {
+      const List<ScreenViewportVariant> extremeVariants =
+          <ScreenViewportVariant>[
+            ScreenViewportVariant(
+              name: 'ultra-narrow-320x568-200pct-text-light',
+              logicalSize: Size(320, 568),
+              textScaleFactor: 2.0,
+              platform: TargetPlatform.iOS,
             ),
-            mode,
-          ),
-          variants: extremeVariants,
-        );
-
-        // Also verify TodayScreen with accessible Move up/down controls active
-        // at 320x568 + 200% text scaling for zero RenderFlex overflow.
-        todayVm.toggleReorderControls();
-        await pumpScreenMatrix(
-          tester,
-          (ThemeMode mode) => _themed(
-            TodayScreen(
-              viewModel: todayVm,
-              onCreateHabit: () {},
-              onOpenHabitDetail: (String _) {},
-              onViewArchivedHabits: () {},
+            ScreenViewportVariant(
+              name: 'ultra-narrow-320x568-200pct-text-dark',
+              logicalSize: Size(320, 568),
+              textScaleFactor: 2.0,
+              platform: TargetPlatform.android,
+              themeMode: ThemeMode.dark,
             ),
-            mode,
-          ),
-          variants: extremeVariants,
-        );
+          ];
 
-        await pumpScreenMatrix(
-          tester,
-          (ThemeMode mode) => _themed(
-            HistoryScreen(
-              viewModel: historyVm,
-              onCreateHabit: () {},
-              onOpenHabitDetail: (String _) {},
-            ),
-            mode,
-          ),
-          variants: extremeVariants,
-        );
+      final Habit h1 = _habit(
+        id: 'h1',
+        title: 'Eat a healthy breakfast before starting work',
+        note: 'Oatmeal, berries, and water',
+        reminder: const HabitReminder(hour: 8, minute: 0),
+      );
+      final Habit h2 = _habit(
+        id: 'h2',
+        title: 'Take evening medication',
+        schedule: HabitSchedule.specificWeekdays(const <int>[1, 3, 5]),
+        sortOrder: 1,
+      );
+      final FakeHabitRepository repository = FakeHabitRepository(
+        initialHabits: <Habit>[h1, h2],
+        initialCompletions: <LocalDate, Set<String>>{
+          const LocalDate(year: 2026, month: 6, day: 15): <String>{'h1'},
+        },
+        clock: _fixedMonday,
+      );
+      final FakeReminderNotificationService reminderService =
+          FakeReminderNotificationService(
+            permissionStatus: NotificationPermissionStatus.denied,
+          );
 
-        await pumpScreenMatrix(
-          tester,
-          (ThemeMode mode) => _themed(
-            ManageScreen(
-              viewModel: manageVm,
-              onCreateHabit: () {},
-              onOpenHabitDetail: (String _) {},
-              onEditHabit: (String _) {},
-            ),
-            mode,
-          ),
-          variants: extremeVariants,
-        );
+      final TodayViewModel todayVm = TodayViewModel(
+        habitRepository: repository,
+        reminderService: reminderService,
+        clock: _fixedMonday,
+      );
+      final HistoryViewModel historyVm = HistoryViewModel(
+        habitRepository: repository,
+        reminderService: reminderService,
+        clock: _fixedMonday,
+      );
+      final SettingsViewModel settingsVm = SettingsViewModel(
+        habitRepository: repository,
+        reminderService: reminderService,
+        clock: _fixedMonday,
+      );
+      final HabitDetailViewModel detailVm = HabitDetailViewModel(
+        habitId: h1.id,
+        habitRepository: repository,
+        reminderService: reminderService,
+        clock: _fixedMonday,
+      );
+      final HabitFormViewModel formVm = HabitFormViewModel(
+        habitRepository: repository,
+        reminderService: reminderService,
+        habitId: h1.id,
+      );
+      addTearDown(() {
+        todayVm.dispose();
+        historyVm.dispose();
+        settingsVm.dispose();
+        detailVm.dispose();
+        formVm.dispose();
+        repository.dispose();
+      });
 
-        await pumpScreenMatrix(
-          tester,
-          (ThemeMode mode) => _themed(
-            HabitDetailScreen(
-              viewModel: detailVm,
-              onBack: () {},
-              onBackToToday: () {},
-              onEdit: () {},
-            ),
-            mode,
+      await pumpScreenMatrix(
+        tester,
+        (ThemeMode mode) => _themed(
+          TodayScreen(
+            viewModel: todayVm,
+            onCreateHabit: () {},
+            onOpenHabitDetail: (String _) {},
+            onViewArchivedHabits: () {},
           ),
-          variants: extremeVariants,
-        );
+          mode,
+        ),
+        variants: extremeVariants,
+      );
 
-        await pumpScreenMatrix(
-          tester,
-          (ThemeMode mode) => _themed(
-            HabitFormScreen(
-              viewModel: formVm,
-              onClose: () {},
-              onBackToToday: () {},
-            ),
-            mode,
+      // Also verify TodayScreen with accessible Move up/down controls active
+      // at 320x568 + 200% text scaling for zero RenderFlex overflow.
+      todayVm.toggleReorderControls();
+      await pumpScreenMatrix(
+        tester,
+        (ThemeMode mode) => _themed(
+          TodayScreen(
+            viewModel: todayVm,
+            onCreateHabit: () {},
+            onOpenHabitDetail: (String _) {},
+            onViewArchivedHabits: () {},
           ),
-          variants: extremeVariants,
-        );
-      },
-    );
+          mode,
+        ),
+        variants: extremeVariants,
+      );
+
+      await pumpScreenMatrix(
+        tester,
+        (ThemeMode mode) => _themed(
+          HistoryScreen(
+            viewModel: historyVm,
+            onCreateHabit: () {},
+            onOpenHabitDetail: (String _) {},
+          ),
+          mode,
+        ),
+        variants: extremeVariants,
+      );
+
+      await pumpScreenMatrix(
+        tester,
+        (ThemeMode mode) => _themed(
+          SettingsScreen(viewModel: settingsVm, onOpenArchivedHabits: () {}),
+          mode,
+        ),
+        variants: extremeVariants,
+      );
+
+      await pumpScreenMatrix(
+        tester,
+        (ThemeMode mode) => _themed(
+          HabitDetailScreen(
+            viewModel: detailVm,
+            onBack: () {},
+            onBackToToday: () {},
+            onEdit: () {},
+          ),
+          mode,
+        ),
+        variants: extremeVariants,
+      );
+
+      await pumpScreenMatrix(
+        tester,
+        (ThemeMode mode) => _themed(
+          HabitFormScreen(
+            viewModel: formVm,
+            onClose: () {},
+            onBackToToday: () {},
+          ),
+          mode,
+        ),
+        variants: extremeVariants,
+      );
+    });
 
     testWidgets(
       'surfaces STORAGE_READ_FAILED retry banner across Today, History, and '
-      'Manage tabs and wires notification taps even after recovery',
+      'Settings tabs and wires notification taps even after recovery',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 844);
@@ -1078,20 +1027,22 @@ void main() {
         // Today shows retryable error banner.
         check(find.text("Couldn't load your habits").evaluate()).isNotEmpty;
 
-        // History and Manage tabs MUST also show retryable error banner (not infinite skeletons).
+        // History and Settings tabs MUST also show retryable error banner (not infinite skeletons).
         await tester.tap(find.text('History'));
         await tester.pumpAndSettle();
         check(find.text("Couldn't load your habits").evaluate()).isNotEmpty;
 
-        await tester.tap(find.text('Manage'));
+        await tester.tap(find.text('Settings'));
         await tester.pumpAndSettle();
         check(find.text("Couldn't load your habits").evaluate()).isNotEmpty;
 
-        // Recover transient read failure, create a habit, and verify notification tap still routes!
+        // Recover transient read failure, return to Today, create a habit, and verify notification tap still routes!
         storage.shouldFailReads = false;
         await tester.tap(find.text('Retry'));
         await tester.pumpAndSettle();
 
+        await tester.tap(find.text('Today'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Create a habit'));
         await tester.pumpAndSettle();
         await tester.enterText(
@@ -1281,7 +1232,7 @@ void main() {
 
     testWidgets(
       'auto-dismisses SnackBars (persist: false, 4s) after 4s while staying '
-      'visible at 2s across History, Manage, Habit Detail, and Habit Form',
+      'visible at 2s across History, Archived Habits, Habit Detail, and Habit Form',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 844);
@@ -1308,7 +1259,7 @@ void main() {
           reminderService: reminderService,
           clock: _fixedMonday,
         );
-        final ManageViewModel manageVm = ManageViewModel(
+        final SettingsViewModel settingsVm = SettingsViewModel(
           habitRepository: repository,
           reminderService: reminderService,
           clock: _fixedMonday,
@@ -1321,7 +1272,7 @@ void main() {
         );
         addTearDown(() {
           historyVm.dispose();
-          manageVm.dispose();
+          settingsVm.dispose();
           detailVm.dispose();
           repository.dispose();
         });
@@ -1363,34 +1314,31 @@ void main() {
             .isEmpty;
         check(find.text('Undo').evaluate()).isEmpty;
 
-        // 2. ManageScreen Archive Undo SnackBar stays visible at 2s and dismisses after 4s.
+        // 2. ArchivedHabitsScreen Restore SnackBar stays visible at 2s and dismisses after 4s.
+        await repository.archiveHabit(habit.id);
         await tester.pumpWidget(
           _themed(
-            ManageScreen(
-              viewModel: manageVm,
-              onCreateHabit: () {},
+            ArchivedHabitsScreen(
+              viewModel: settingsVm,
+              onBack: () {},
               onOpenHabitDetail: (String _) {},
-              onEditHabit: (String _) {},
             ),
             ThemeMode.light,
           ),
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byIcon(Icons.archive_outlined).first);
+        await tester.tap(find.text('Restore'));
         await tester.pumpAndSettle();
-        check(find.text("Archived 'Take vitamins'").evaluate()).isNotEmpty;
-        check(find.text('Undo').evaluate()).isNotEmpty;
+        check(find.text("Restored 'Take vitamins'").evaluate()).isNotEmpty;
 
         await tester.pump(const Duration(seconds: 2));
-        check(find.text("Archived 'Take vitamins'").evaluate()).isNotEmpty;
+        check(find.text("Restored 'Take vitamins'").evaluate()).isNotEmpty;
         await tester.pump(const Duration(seconds: 3));
         await tester.pumpAndSettle();
-        check(find.text("Archived 'Take vitamins'").evaluate()).isEmpty;
-        check(find.text('Undo').evaluate()).isEmpty;
+        check(find.text("Restored 'Take vitamins'").evaluate()).isEmpty;
 
-        // Restore so HabitDetailScreen can toggle active calendar cells.
-        await repository.unarchiveHabit(habit.id);
+        // Habit is now restored so HabitDetailScreen can toggle active calendar cells.
 
         // 3. HabitDetailScreen calendar Undo & archive Undo SnackBars auto-dismiss.
         await tester.pumpWidget(
@@ -1492,7 +1440,8 @@ void main() {
     testWidgets(
       'upgrades legacy v1 timeOfDay JSON via LocalHabitRepository, persists '
       'Today drag-up and Move up/down reordering across reload while pinning '
-      'unscheduled slots, reflects on Manage, and handles STORAGE_WRITE_FAILED',
+      'unscheduled slots, shows storage counts in Settings, and handles '
+      'STORAGE_WRITE_FAILED',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 844);
@@ -1645,13 +1594,15 @@ void main() {
           ),
         ).isTrue;
 
-        // Switch to Manage tab -> confirms canonical order matches immediately.
-        await tester.tap(find.text('Manage'));
+        // Switch to Settings tab -> confirms storage counts match immediately.
+        await tester.tap(find.text('Settings'));
         await tester.pumpAndSettle();
-        check(tester.getTopLeft(find.text('Journal')).dy)
-            .isLessThan(tester.getTopLeft(find.text('Tuesday run')).dy);
-        check(tester.getTopLeft(find.text('Tuesday run')).dy)
-            .isLessThan(tester.getTopLeft(find.text('Read 20 pages')).dy);
+        await tester.scrollUntilVisible(
+          find.text('5 active · 0 archived'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        check(find.text('5 active · 0 archived').evaluate()).isNotEmpty;
 
         // Simulate cold app restart against the same storage: Today retains order.
         await tester.pumpWidget(

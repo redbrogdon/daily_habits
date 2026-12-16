@@ -13,7 +13,7 @@ enum HabitIconBadgeSize {
   /// narrow `200%` text-scale reflow).
   small,
 
-  /// Standard `40x40dp` container with `22dp` glyph (Today & Manage cards).
+  /// Standard `40x40dp` container with `22dp` glyph (Today & Archived habits cards).
   medium,
 
   /// Hero `48x48dp` container with `26dp` glyph (Habit Form preview & Detail

@@ -6,8 +6,8 @@ import 'package:daily_habits/domain/models/habit.dart';
 import 'package:daily_habits/ui/core/themes/app_theme.dart';
 import 'package:daily_habits/ui/habit_detail/view_models/habit_detail_view_model.dart';
 import 'package:daily_habits/ui/habit_detail/widgets/habit_detail_screen.dart';
-import 'package:daily_habits/ui/manage/view_models/manage_view_model.dart';
-import 'package:daily_habits/ui/manage/widgets/manage_screen.dart';
+import 'package:daily_habits/ui/settings/view_models/settings_view_model.dart';
+import 'package:daily_habits/ui/settings/widgets/settings_screen.dart';
 import 'package:daily_habits/ui/today/view_models/today_view_model.dart';
 import 'package:daily_habits/ui/today/widgets/today_screen.dart';
 import 'package:flutter/semantics.dart';
@@ -239,9 +239,9 @@ void main() {
     );
 
     testWidgets(
-      'hides ALL reminder UI across HabitDetailScreen, TodayScreen, and '
-      'ManageScreen when NotificationPermissionStatus.unsupported (Web/macOS) '
-      'and renders zero Snooze UI on Today',
+      'hides ALL reminder UI across HabitDetailScreen and TodayScreen, and '
+      'shows Unsupported status on SettingsScreen when '
+      'NotificationPermissionStatus.unsupported (Web/macOS) with zero Snooze UI',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 844);
@@ -275,7 +275,7 @@ void main() {
           reminderService: unsupported,
           clock: _mondayClock,
         );
-        final ManageViewModel manageVm = ManageViewModel(
+        final SettingsViewModel settingsVm = SettingsViewModel(
           habitRepository: repo,
           reminderService: unsupported,
           clock: _mondayClock,
@@ -283,7 +283,7 @@ void main() {
         addTearDown(() {
           detailVm.dispose();
           todayVm.dispose();
-          manageVm.dispose();
+          settingsVm.dispose();
           repo.dispose();
         });
 
@@ -323,22 +323,16 @@ void main() {
         check(find.textContaining('8:00').evaluate()).isEmpty;
         check(find.textContaining('Snooze').evaluate()).isEmpty;
 
-        // 3. ManageScreen hides reminder time suffix on unsupported platforms.
+        // 3. SettingsScreen shows unsupported reminder status with no Enable button.
         await tester.pumpWidget(
           _wrap(
-            ManageScreen(
-              viewModel: manageVm,
-              onCreateHabit: () {},
-              onOpenHabitDetail: (_) {},
-              onEditHabit: (_) {},
-            ),
+            SettingsScreen(viewModel: settingsVm, onOpenArchivedHabits: () {}),
             ThemeMode.light,
           ),
         );
         await tester.pumpAndSettle();
-        check(find.text('Morning meds').evaluate()).isNotEmpty;
-        check(find.text('Every day').evaluate()).isNotEmpty;
-        check(find.textContaining('8:00').evaluate()).isEmpty;
+        check(find.text('Unsupported').evaluate()).isNotEmpty;
+        check(find.text('Enable notifications').evaluate()).isEmpty;
       },
     );
   });

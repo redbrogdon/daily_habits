@@ -621,6 +621,11 @@ final class LocalHabitRepository implements HabitRepository {
           AppException.fromCode(DomainErrorCode.storageWriteFailed),
         );
       }
+      if (!isValidThemePresetId(settings.themePresetId)) {
+        return Result<HabitSettings>.error(
+          AppException.fromCode(DomainErrorCode.storageWriteFailed),
+        );
+      }
 
       final Result<void> writeResult = await _storage.writeJson(
         key: kSettingsStorageKey,
