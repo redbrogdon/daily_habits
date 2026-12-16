@@ -12,8 +12,9 @@ import 'package:daily_habits/ui/habit_detail/widgets/habit_detail_screen.dart';
 import 'package:daily_habits/ui/habit_detail/widgets/habit_form_screen.dart';
 import 'package:daily_habits/ui/history/view_models/history_view_model.dart';
 import 'package:daily_habits/ui/history/widgets/history_screen.dart';
-import 'package:daily_habits/ui/manage/view_models/manage_view_model.dart';
-import 'package:daily_habits/ui/manage/widgets/manage_screen.dart';
+import 'package:daily_habits/ui/settings/view_models/settings_view_model.dart';
+import 'package:daily_habits/ui/settings/widgets/archived_habits_screen.dart';
+import 'package:daily_habits/ui/settings/widgets/settings_screen.dart';
 import 'package:daily_habits/ui/today/view_models/today_view_model.dart';
 import 'package:daily_habits/ui/today/widgets/today_screen.dart';
 import 'package:flutter/semantics.dart';
@@ -480,29 +481,92 @@ void main() {
     );
   });
 
-  group('ManageScreen', () {
+  group('SettingsScreen & ArchivedHabitsScreen', () {
+    testWidgets('renders SettingsScreen across full viewport matrix', (
+      WidgetTester tester,
+    ) async {
+      final FakeHabitRepository repository = FakeHabitRepository(
+        initialHabits: <Habit>[
+          _sampleHabit(
+            id: 'h1',
+            title: 'Morning stretch',
+            reminder: const HabitReminder(hour: 7, minute: 0),
+            sortOrder: 0,
+          ),
+          _sampleHabit(id: 'h2', title: 'Evening reading', sortOrder: 1),
+          _sampleHabit(
+            id: 'h3',
+            title: 'Old cold shower',
+            sortOrder: 2,
+            archivedAt: DateTime.utc(2026, 6, 10, 12, 0),
+          ),
+        ],
+        clock: _fixedMonday,
+      );
+      final SettingsViewModel viewModel = SettingsViewModel(
+        habitRepository: repository,
+        reminderService: FakeReminderNotificationService(
+          permissionStatus: NotificationPermissionStatus.granted,
+          timezoneIdentifier: 'America/New_York',
+        ),
+        clock: _fixedMonday,
+      );
+      addTearDown(() {
+        viewModel.dispose();
+        repository.dispose();
+      });
+
+      await pumpScreenMatrix(
+        tester,
+        (ThemeMode themeMode) => _wrapThemed(
+          SettingsScreen(
+            viewModel: viewModel,
+            onOpenArchivedHabits: () {},
+            onOpenDesignSystem: () {},
+          ),
+          themeMode,
+        ),
+        verifyVariant: (WidgetTester tester, ScreenViewportVariant _) async {
+          final Finder settingsScrollable = find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          );
+          tester.state<ScrollableState>(settingsScrollable).position.jumpTo(0);
+          await tester.pumpAndSettle();
+          check(find.text('Settings').evaluate()).isNotEmpty;
+          check(find.text('Appearance').evaluate()).isNotEmpty;
+          check(find.text('Theme mode').evaluate()).isNotEmpty;
+          await tester.scrollUntilVisible(
+            find.text('Archived habits'),
+            200,
+            scrollable: settingsScrollable,
+          );
+          check(find.text('Archived habits').evaluate()).isNotEmpty;
+        },
+      );
+    });
+
     testWidgets(
-      'renders active and archived habits across full viewport matrix',
+      'ArchivedHabitsScreen renders across viewport matrix and supports restore and permanent delete confirm',
       (WidgetTester tester) async {
         final FakeHabitRepository repository = FakeHabitRepository(
           initialHabits: <Habit>[
             _sampleHabit(
               id: 'h1',
-              title: 'Morning stretch',
-              reminder: const HabitReminder(hour: 7, minute: 0),
+              title: 'Alpha habit',
               sortOrder: 0,
-            ),
-            _sampleHabit(id: 'h2', title: 'Evening reading', sortOrder: 1),
-            _sampleHabit(
-              id: 'h3',
-              title: 'Old cold shower',
-              sortOrder: 2,
               archivedAt: DateTime.utc(2026, 6, 10, 12, 0),
+            ),
+            _sampleHabit(
+              id: 'h2',
+              title: 'Beta habit',
+              sortOrder: 1,
+              archivedAt: DateTime.utc(2026, 6, 11, 12, 0),
             ),
           ],
           clock: _fixedMonday,
         );
-        final ManageViewModel viewModel = ManageViewModel(
+        final SettingsViewModel viewModel = SettingsViewModel(
           habitRepository: repository,
           reminderService: FakeReminderNotificationService(),
           clock: _fixedMonday,
@@ -515,26 +579,19 @@ void main() {
         await pumpScreenMatrix(
           tester,
           (ThemeMode themeMode) => _wrapThemed(
-            ManageScreen(
+            ArchivedHabitsScreen(
               viewModel: viewModel,
-              onCreateHabit: () {},
+              onBack: () {},
               onOpenHabitDetail: (String _) {},
-              onEditHabit: (String _) {},
             ),
             themeMode,
           ),
           verifyVariant: (WidgetTester tester, ScreenViewportVariant _) async {
-            check(find.text('Manage').evaluate()).isNotEmpty;
-            check(find.text('Active (2)').evaluate()).isNotEmpty;
-            check(find.text('Archived (1)').evaluate()).isNotEmpty;
+            check(find.text('Archived habits').evaluate()).isNotEmpty;
+            check(find.text('Beta habit').evaluate()).isNotEmpty;
           },
         );
-      },
-    );
 
-    testWidgets(
-      'disables reorder during search, supports Move down, archive + Undo, restore, and permanent delete confirm',
-      (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(390, 844);
         addTearDown(() {
@@ -542,81 +599,27 @@ void main() {
           tester.view.resetDevicePixelRatio();
         });
 
-        final FakeHabitRepository repository = FakeHabitRepository(
-          initialHabits: <Habit>[
-            _sampleHabit(id: 'h1', title: 'Alpha habit', sortOrder: 0),
-            _sampleHabit(id: 'h2', title: 'Beta habit', sortOrder: 1),
-          ],
-          clock: _fixedMonday,
-        );
-        final ManageViewModel viewModel = ManageViewModel(
-          habitRepository: repository,
-          reminderService: FakeReminderNotificationService(),
-          clock: _fixedMonday,
-        );
-        addTearDown(() {
-          viewModel.dispose();
-          repository.dispose();
-        });
-
         await tester.pumpWidget(
           _wrapThemed(
-            ManageScreen(
+            ArchivedHabitsScreen(
               viewModel: viewModel,
-              onCreateHabit: () {},
+              onBack: () {},
               onOpenHabitDetail: (String _) {},
-              onEditHabit: (String _) {},
             ),
             ThemeMode.light,
           ),
         );
         await tester.pumpAndSettle();
 
-        // Accessible Move down swaps Alpha and Beta.
-        await tester.tap(find.byIcon(Icons.arrow_downward).first);
+        // Restore first archived habit (Beta habit, most recently archived).
+        await tester.tap(find.text('Restore').first);
         await tester.pumpAndSettle();
-        check(
-          repository.snapshot.value.activeHabits
-              .map((Habit h) => h.id)
-              .toList(),
-        ).deepEquals(<String>['h2', 'h1']);
+        check(find.text("Restored 'Beta habit'").evaluate()).isNotEmpty;
+        check(repository.snapshot.value.activeHabits.length).equals(1);
+        check(repository.snapshot.value.archivedHabits.length).equals(1);
 
-        // Searching disables reorder and displays guidance caption.
-        await tester.enterText(find.byType(TextField), 'Alpha');
-        await tester.pumpAndSettle();
-        check(find.text('Clear search to reorder habits.').evaluate())
-            .isNotEmpty;
-        check(find.text('Alpha habit').evaluate()).isNotEmpty;
-        check(find.text('Beta habit').evaluate()).isEmpty;
-
-        // Clear search restores both habits.
-        await tester.tap(find.byIcon(Icons.close));
-        await tester.pumpAndSettle();
-        check(find.text('Beta habit').evaluate()).isNotEmpty;
-
-        // Archive Beta habit -> appears in Archived (1), Undo restores it.
-        await tester.tap(find.byIcon(Icons.archive_outlined).first);
-        await tester.pumpAndSettle();
-        check(find.text("Archived 'Beta habit'").evaluate()).isNotEmpty;
-        check(find.text('Archived (1)').evaluate()).isNotEmpty;
-
-        await tester.tap(find.text('Undo'));
-        await tester.pumpAndSettle();
-        check(find.text('Active (2)').evaluate()).isNotEmpty;
-        // Restoring appends h2 to the end of active habits -> order [h1, h2].
-        check(
-          repository.snapshot.value.activeHabits
-              .map((Habit h) => h.id)
-              .toList(),
-        ).deepEquals(<String>['h1', 'h2']);
-
-        // Archive first active habit (h1), switch to Archived segment, and permanently delete.
-        await tester.tap(find.byIcon(Icons.archive_outlined).first);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Archived (1)'));
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.text('Delete'));
+        // Permanently delete remaining archived habit (Alpha habit).
+        await tester.tap(find.text('Delete').first);
         await tester.pumpAndSettle();
         check(find.text('Delete habit permanently?').evaluate()).isNotEmpty;
 

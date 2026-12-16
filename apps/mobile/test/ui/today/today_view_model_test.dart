@@ -5,7 +5,7 @@ import 'package:daily_habits/data/services/reminder_notification_service.dart';
 import 'package:daily_habits/domain/models/habit.dart';
 import 'package:daily_habits/domain/models/habit_today_status.dart';
 import 'package:daily_habits/domain/models/local_date.dart';
-import 'package:daily_habits/ui/manage/view_models/manage_view_model.dart';
+import 'package:daily_habits/ui/settings/view_models/settings_view_model.dart';
 import 'package:daily_habits/ui/today/view_models/today_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -88,7 +88,7 @@ void main() {
     });
 
     test(
-      'ManageViewModel.restoreHabit passes accurate isResolvedToday',
+      'SettingsViewModel.restoreHabit passes accurate isResolvedToday',
       () async {
         final FakeHabitRepository repo = FakeHabitRepository(
           initialHabits: <Habit>[
@@ -104,17 +104,17 @@ void main() {
         );
         final FakeReminderNotificationService reminders =
             FakeReminderNotificationService();
-        final ManageViewModel manageVm = ManageViewModel(
+        final SettingsViewModel settingsVm = SettingsViewModel(
           habitRepository: repo,
           reminderService: reminders,
           clock: _mondayClock,
         );
         addTearDown(() {
-          manageVm.dispose();
+          settingsVm.dispose();
           repo.dispose();
         });
 
-        await manageVm.restoreHabit('h_arch');
+        await settingsVm.restoreHabit('h_arch');
         check(reminders.syncCalls.length).equals(1);
         check(reminders.syncCalls.last.habitId).equals('h_arch');
         check(reminders.syncCalls.last.isResolvedToday).isTrue;
@@ -137,20 +137,20 @@ void main() {
           reminderService: unsupported,
           clock: _mondayClock,
         );
-        final ManageViewModel manageVm = ManageViewModel(
+        final SettingsViewModel settingsVm = SettingsViewModel(
           habitRepository: repo,
           reminderService: unsupported,
           clock: _mondayClock,
         );
         addTearDown(() {
           todayVm.dispose();
-          manageVm.dispose();
+          settingsVm.dispose();
           repo.dispose();
         });
 
         await Future<void>.delayed(Duration.zero);
         check(todayVm.remindersSupported).isFalse;
-        check(manageVm.remindersSupported).isFalse;
+        check(settingsVm.remindersSupported).isFalse;
       },
     );
   });

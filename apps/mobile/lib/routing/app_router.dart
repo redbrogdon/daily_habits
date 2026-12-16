@@ -16,8 +16,9 @@ import '../ui/habit_detail/widgets/habit_detail_screen.dart';
 import '../ui/habit_detail/widgets/habit_form_screen.dart';
 import '../ui/history/view_models/history_view_model.dart';
 import '../ui/history/widgets/history_screen.dart';
-import '../ui/manage/view_models/manage_view_model.dart';
-import '../ui/manage/widgets/manage_screen.dart';
+import '../ui/settings/view_models/settings_view_model.dart';
+import '../ui/settings/widgets/archived_habits_screen.dart';
+import '../ui/settings/widgets/settings_screen.dart';
 import '../ui/today/view_models/today_view_model.dart';
 import '../ui/today/widgets/today_screen.dart';
 import 'routes.dart';
@@ -35,22 +36,22 @@ const List<AppNavigationDestination> _shellDestinations =
         selectedIcon: Icons.calendar_month,
       ),
       AppNavigationDestination(
-        label: 'Manage',
-        icon: Icons.tune_outlined,
-        selectedIcon: Icons.tune,
+        label: 'Settings',
+        icon: Icons.settings_outlined,
+        selectedIcon: Icons.settings,
       ),
     ];
 
 /// Builds the declarative [GoRouter] for Daily Habits with a 3-branch
 /// [StatefulShellRoute.indexedStack] hosted by [AppAdaptiveScaffold],
-/// top-level habit detail/form push routes, and `kDebugMode`-gated
-/// `/dev/design-system`.
+/// top-level habit detail/form and archived-habits push routes, and
+/// `kDebugMode`-gated `/dev/design-system`.
 GoRouter createAppRouter({
   required HabitRepository habitRepository,
   required ReminderNotificationService reminderService,
   required TodayViewModel todayViewModel,
   required HistoryViewModel historyViewModel,
-  required ManageViewModel manageViewModel,
+  required SettingsViewModel settingsViewModel,
   DateTime Function()? clock,
   WidgetBuilder? designSystemBuilder,
   String initialLocation = Routes.home,
@@ -90,10 +91,7 @@ GoRouter createAppRouter({
                       onOpenHabitDetail: (String habitId) =>
                           context.push(Routes.habitDetail(habitId)),
                       onViewArchivedHabits: () =>
-                          context.go(Routes.manageWithFilter('archived')),
-                      onOpenDesignSystem: kDebugMode
-                          ? () => context.push(Routes.designSystem)
-                          : null,
+                          context.push(Routes.archivedHabits),
                     ),
               ),
             ],
@@ -115,25 +113,31 @@ GoRouter createAppRouter({
           StatefulShellBranch(
             routes: <RouteBase>[
               GoRoute(
-                path: Routes.manage,
+                path: Routes.settings,
                 builder: (BuildContext context, GoRouterState state) =>
-                    _ManageRouteHost(
-                      viewModel: manageViewModel,
-                      queryFilter: ManageFilter.fromQueryParam(
-                        state.uri.queryParameters['filter'],
-                      ),
-                      onCreateHabit: () => context.push(Routes.habitNew),
-                      onOpenHabitDetail: (String habitId) =>
-                          context.push(Routes.habitDetail(habitId)),
-                      onEditHabit: (String habitId) =>
-                          context.push(Routes.habitEdit(habitId)),
-                      onFilterChanged: (ManageFilter next) =>
-                          context.go(Routes.manageWithFilter(next.queryValue)),
+                    SettingsScreen(
+                      viewModel: settingsViewModel,
+                      onOpenArchivedHabits: () =>
+                          context.push(Routes.archivedHabits),
+                      onOpenDesignSystem: kDebugMode
+                          ? () => context.push(Routes.designSystem)
+                          : null,
                     ),
               ),
             ],
           ),
         ],
+      ),
+      GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: Routes.archivedHabits,
+        builder: (BuildContext context, GoRouterState state) =>
+            ArchivedHabitsScreen(
+              viewModel: settingsViewModel,
+              onBack: () => _popOrSettings(context),
+              onOpenHabitDetail: (String habitId) =>
+                  context.push(Routes.habitDetail(habitId)),
+            ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
@@ -207,6 +211,14 @@ void _popOrHome(BuildContext context) {
   }
 }
 
+void _popOrSettings(BuildContext context) {
+  if (context.canPop()) {
+    context.pop();
+  } else {
+    context.go(Routes.settings);
+  }
+}
+
 final class const _DailyHabitsShellHost({
   required final StatefulNavigationShell navigationShell,
   required final HabitRepository habitRepository,
@@ -220,8 +232,7 @@ final class const _DailyHabitsShellHost({
         final bool isHealthy = snap.health is StorageHealthReady;
         final bool showCompactFab =
             isHealthy &&
-            (navigationShell.currentIndex == 0 ||
-                navigationShell.currentIndex == 2) &&
+            navigationShell.currentIndex == 0 &&
             snap.activeHabits.isNotEmpty;
 
         return AppAdaptiveScaffold(
@@ -262,56 +273,6 @@ final class const _DailyHabitsShellHost({
               : null,
         );
       },
-    );
-  }
-}
-
-final class const _ManageRouteHost({
-  required final ManageViewModel viewModel,
-  required final ManageFilter queryFilter,
-  required final VoidCallback onCreateHabit,
-  required final ValueChanged<String> onOpenHabitDetail,
-  required final ValueChanged<String> onEditHabit,
-  required final ValueChanged<ManageFilter> onFilterChanged,
-}) extends StatefulWidget {
-  @override
-  State<_ManageRouteHost> createState() => _ManageRouteHostState();
-}
-
-final class _ManageRouteHostState extends State<_ManageRouteHost> {
-  @override
-  void initState() {
-    super.initState();
-    _syncFilterDeferred(widget.queryFilter);
-  }
-
-  @override
-  void didUpdateWidget(_ManageRouteHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.queryFilter != widget.queryFilter) {
-      _syncFilterDeferred(widget.queryFilter);
-    }
-  }
-
-  void _syncFilterDeferred(ManageFilter target) {
-    if (widget.viewModel.filter == target) {
-      return;
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        widget.viewModel.setFilter(target);
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ManageScreen(
-      viewModel: widget.viewModel,
-      onCreateHabit: widget.onCreateHabit,
-      onOpenHabitDetail: widget.onOpenHabitDetail,
-      onEditHabit: widget.onEditHabit,
-      onFilterChanged: widget.onFilterChanged,
     );
   }
 }

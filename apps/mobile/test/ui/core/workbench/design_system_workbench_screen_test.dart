@@ -7,6 +7,7 @@ import 'package:daily_habits/ui/core/themes/theme_presets.dart';
 import 'package:daily_habits/ui/core/ui/app_habit_appearance.dart';
 import 'package:daily_habits/ui/core/ui/app_surfaces.dart';
 import 'package:daily_habits/ui/core/workbench/design_system_workbench_screen.dart';
+import 'package:daily_habits/ui/settings/widgets/settings_screen.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -283,7 +284,7 @@ void main() {
     );
 
     testWidgets(
-      'navigates from TodayScreen debug action to /dev/design-system',
+      'navigates from SettingsScreen debug action to /dev/design-system',
       (WidgetTester tester) async {
         final FakeLocalStorageService storageService =
             FakeLocalStorageService();
@@ -297,7 +298,20 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byIcon(Icons.palette_outlined));
+        await tester.tap(find.text('Settings'));
+        await tester.pumpAndSettle();
+
+        final Finder workbenchCard = find.text('Design System Workbench');
+        await tester.scrollUntilVisible(
+          workbenchCard,
+          200,
+          scrollable: find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(workbenchCard);
         await tester.pumpAndSettle();
 
         check(find.text('2/10: Nordic Calm').evaluate()).isNotEmpty;
