@@ -1387,5 +1387,104 @@ void main() {
       check(await fake.archiveHabit(firstId)).isA<Ok<Habit>>();
       check(fake.snapshot.value.isSkippedOn(firstId, today)).isFalse;
     });
+
+    test(
+      'persists and clears HabitSettings.endOfDayReminder, migrates legacy v1 '
+      'settings cleanly, and rejects invalid reminder hours/minutes',
+      () async {
+        final DateTime now = DateTime.utc(2026, 6, 15, 9, 0);
+
+        // 1. Legacy v1 settings omitting endOfDayReminder load with null.
+        final FakeLocalStorageService legacyStorage = FakeLocalStorageService(
+          clock: () => now,
+          initialRaw: const <String, String>{
+            kSettingsStorageKey:
+                '{"schemaVersion":1,"updatedAtIso":"2026-06-15T08:00:00.000Z",'
+                '"payload":{"lastKnownTimezone":"America/New_York",'
+                '"notificationsPermissionPrompted":true}}',
+          },
+        );
+        final LocalHabitRepository repo = LocalHabitRepository(
+          storage: legacyStorage,
+          clock: () => now,
+        );
+        addTearDown(repo.dispose);
+        check(await repo.load()).isA<Ok<HabitStoreSnapshot>>();
+        check(repo.snapshot.value.settings.endOfDayReminder).isNull;
+
+        // copyWith preserves when omitted and clears when null is passed.
+        const HabitSettings enabledSettings = HabitSettings(
+          lastKnownTimezone: 'America/New_York',
+          notificationsPermissionPrompted: true,
+          endOfDayReminder: HabitReminder(hour: 20, minute: 30),
+        );
+        check(enabledSettings.copyWith(themeMode: AppThemeMode.dark))
+            .has('endOfDayReminder', (HabitSettings s) => s.endOfDayReminder)
+            .equals(const HabitReminder(hour: 20, minute: 30));
+        check(enabledSettings.copyWith(endOfDayReminder: null))
+            .has('endOfDayReminder', (HabitSettings s) => s.endOfDayReminder)
+            .isNull;
+
+        // 2. Save enabled endOfDayReminder and reload in fresh repo.
+        check(await repo.updateSettings(enabledSettings))
+            .isA<Ok<HabitSettings>>()
+            .has('value', (Ok<HabitSettings> r) => r.value.endOfDayReminder)
+            .equals(const HabitReminder(hour: 20, minute: 30));
+
+        final LocalHabitRepository reloaded = LocalHabitRepository(
+          storage: legacyStorage,
+          clock: () => now,
+        );
+        addTearDown(reloaded.dispose);
+        check(await reloaded.load()).isA<Ok<HabitStoreSnapshot>>();
+        check(reloaded.snapshot.value.settings.endOfDayReminder)
+            .equals(const HabitReminder(hour: 20, minute: 30));
+
+        // 3. Clear back to null and verify persistence across reload.
+        check(
+          await reloaded.updateSettings(
+            enabledSettings.copyWith(endOfDayReminder: null),
+          ),
+        ).isA<Ok<HabitSettings>>();
+        final LocalHabitRepository reloadedCleared = LocalHabitRepository(
+          storage: legacyStorage,
+          clock: () => now,
+        );
+        addTearDown(reloadedCleared.dispose);
+        check(await reloadedCleared.load()).isA<Ok<HabitStoreSnapshot>>();
+        check(reloadedCleared.snapshot.value.settings.endOfDayReminder).isNull;
+
+        // 4. Reject out-of-range hour/minute in both LocalHabitRepository and
+        // FakeHabitRepository.
+        final FakeHabitRepository fakeRepo = FakeHabitRepository(
+          clock: () => now,
+        );
+        addTearDown(fakeRepo.dispose);
+
+        for (final HabitReminder invalidReminder in const <HabitReminder>[
+          HabitReminder(hour: -1, minute: 0),
+          HabitReminder(hour: 24, minute: 0),
+          HabitReminder(hour: 20, minute: -1),
+          HabitReminder(hour: 20, minute: 60),
+        ]) {
+          final HabitSettings invalidSettings = HabitSettings(
+            endOfDayReminder: invalidReminder,
+          );
+          check(await reloadedCleared.updateSettings(invalidSettings))
+              .isA<Error<HabitSettings>>()
+              .has('error', (Error<HabitSettings> e) => e.error)
+              .isA<AppException>()
+              .has('code', (AppException ex) => ex.code)
+              .equals(DomainErrorCode.storageWriteFailed);
+
+          check(await fakeRepo.updateSettings(invalidSettings))
+              .isA<Error<HabitSettings>>()
+              .has('error', (Error<HabitSettings> e) => e.error)
+              .isA<AppException>()
+              .has('code', (AppException ex) => ex.code)
+              .equals(DomainErrorCode.storageWriteFailed);
+        }
+      },
+    );
   });
 }

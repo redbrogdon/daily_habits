@@ -746,8 +746,14 @@ final class FakeHabitRepository implements HabitRepository {
       );
     }
     final String? rawTimezone = settings.lastKnownTimezone;
+    final HabitReminder? endOfDayReminder = settings.endOfDayReminder;
     if ((rawTimezone != null && !isValidTimezoneIdentifier(rawTimezone)) ||
-        !isValidThemePresetId(settings.themePresetId)) {
+        !isValidThemePresetId(settings.themePresetId) ||
+        (endOfDayReminder != null &&
+            (endOfDayReminder.hour < 0 ||
+                endOfDayReminder.hour > 23 ||
+                endOfDayReminder.minute < 0 ||
+                endOfDayReminder.minute > 59))) {
       return Result<HabitSettings>.error(
         AppException.fromCode(DomainErrorCode.storageWriteFailed),
       );

@@ -173,6 +173,60 @@ object HabitReminderNotifier {
             .cancel(HabitReminderIds.alarmAndNotificationId(habitId))
     }
 
+    /**
+     * Posts a high-priority heads-up notification for the single daily
+     * end-of-day reminder with zero action buttons.
+     */
+    fun showEndOfDayNotification(context: Context) {
+        ensureChannel(context)
+        val compatManager = NotificationManagerCompat.from(context)
+        if (!compatManager.areNotificationsEnabled()) {
+            return
+        }
+
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(HabitReminderIds.EXTRA_END_OF_DAY_REMINDER, true)
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            HabitReminderIds.END_OF_DAY_CONTENT_TAP_REQUEST_CODE,
+            contentIntent,
+            pendingFlags,
+        )
+
+        val body = HabitReminderIds.END_OF_DAY_NOTIFICATION_BODY
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_daily_habits)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
+            .setContentTitle(HabitReminderIds.END_OF_DAY_NOTIFICATION_TITLE)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVibrate(VIBRATION_PATTERN)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
+            .setOnlyAlertOnce(false)
+            .setAutoCancel(true)
+            .setContentIntent(contentPendingIntent)
+            .build()
+
+        try {
+            compatManager.notify(HabitReminderIds.END_OF_DAY_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // POST_NOTIFICATIONS revoked concurrently; ignore cleanly.
+        }
+    }
+
+    /**
+     * Cancels any active end-of-day reminder notification currently visible.
+     */
+    fun cancelEndOfDayNotification(context: Context) {
+        NotificationManagerCompat.from(context)
+            .cancel(HabitReminderIds.END_OF_DAY_NOTIFICATION_ID)
+    }
+
     private fun buildActionPendingIntent(
         context: Context,
         habitId: String,

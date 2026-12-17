@@ -16,6 +16,32 @@ const int kTriggerEarlyToleranceMs = 15 * 1000;
 /// Hard Apple OS limit on pending local notifications per iOS app.
 const int kIosMaxPendingNotifications = 64;
 
+/// Reserved OS notification ID for the single daily end-of-day reminder.
+///
+/// Strictly in `1..7` so it is disjoint from all habit slot IDs (`>= 8`).
+const int kEndOfDayNotificationId = 1;
+
+/// Notification payload identifying the daily end-of-day reminder.
+///
+/// Contains `:` so it fails `HabitValidator.isValidHabitId` and can never
+/// collide with a habit ID.
+const String kEndOfDayReminderPayload = 'dh:end_of_day';
+
+/// Default local wall-clock hour (`20:00` / 8:00 PM) for the end-of-day
+/// reminder.
+const int kDefaultEndOfDayHour = 20;
+
+/// Default local wall-clock minute (`20:00` / 8:00 PM) for the end-of-day
+/// reminder.
+const int kDefaultEndOfDayMinute = 0;
+
+/// Notification title rendered for the daily end-of-day reminder.
+const String kEndOfDayReminderTitle = 'Wrap up your day';
+
+/// Notification body rendered for the daily end-of-day reminder.
+const String kEndOfDayReminderBody =
+    'Make sure you finish recording your habits for the day.';
+
 /// Default body copy for an initial scheduled reminder when a habit has no
 /// custom note.
 const String kDefaultReminderBody = 'Time for your habit check-in.';
@@ -816,6 +842,66 @@ abstract final class ReminderScheduleEngine {
             kind: ReminderTriggerKind.nudge,
           )
         : null;
+  }
+
+  /// Computes the next wall-clock trigger timestamp in UTC epoch milliseconds
+  /// for a daily reminder at ([hour], [minute]) relative to [nowEpochMs].
+  ///
+  /// Returns today's wall-clock timestamp if `nowEpochMs < baseTodayEpochMs`,
+  /// otherwise tomorrow's wall-clock timestamp.
+  static int computeNextDailyTriggerEpochMs({
+    required int hour,
+    required int minute,
+    required int nowEpochMs,
+    LocalWallClockEpochMsBuilder wallClockEpochMs =
+        defaultLocalWallClockEpochMs,
+    LocalDateEpochExtractor localDateOf = defaultLocalDateOfEpochMs,
+  }) {
+    final LocalDate today = localDateOf(nowEpochMs);
+    final int baseTodayEpochMs = wallClockEpochMs(
+      date: today,
+      hour: hour,
+      minute: minute,
+    );
+    if (nowEpochMs < baseTodayEpochMs) {
+      return baseTodayEpochMs;
+    }
+    return wallClockEpochMs(date: today.addDays(1), hour: hour, minute: minute);
+  }
+
+  /// Evaluates an incoming daily end-of-day alarm fire at [nowEpochMs].
+  ///
+  /// When firing earlier than [kTriggerEarlyToleranceMs] before today's base
+  /// wall-clock time (e.g., delayed yesterday alarm past midnight or clock
+  /// moved backward), suppresses delivery (`shouldNotify: false`) and re-arms
+  /// today's base timestamp. Otherwise notifies once (`shouldNotify: true`)
+  /// and arms tomorrow's base timestamp with zero follow-up nudges or snooze.
+  static ({bool shouldNotify, int nextTriggerEpochMs})
+  evaluateEndOfDayAlarmFire({
+    required int hour,
+    required int minute,
+    required int nowEpochMs,
+    LocalWallClockEpochMsBuilder wallClockEpochMs =
+        defaultLocalWallClockEpochMs,
+    LocalDateEpochExtractor localDateOf = defaultLocalDateOfEpochMs,
+  }) {
+    final LocalDate today = localDateOf(nowEpochMs);
+    final int baseTodayEpochMs = wallClockEpochMs(
+      date: today,
+      hour: hour,
+      minute: minute,
+    );
+    if (nowEpochMs + kTriggerEarlyToleranceMs < baseTodayEpochMs) {
+      return (shouldNotify: false, nextTriggerEpochMs: baseTodayEpochMs);
+    }
+    return (
+      shouldNotify: true,
+      nextTriggerEpochMs: wallClockEpochMs(
+        date: today.addDays(1),
+        hour: hour,
+        minute: minute,
+      ),
+    );
   }
 
   static IosScheduledTrigger _buildIosTrigger({

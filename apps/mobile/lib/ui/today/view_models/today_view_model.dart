@@ -454,6 +454,7 @@ final class TodayViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         nextSnapshot.activeHabits,
         resolvedTodayHabitIds: const <String>{},
+        endOfDayReminder: nextSnapshot.settings.endOfDayReminder,
       );
     }
     return result;

@@ -38,6 +38,7 @@ final class SettingsViewModel extends ChangeNotifier {
     resetCorruptedStorageCommand.addListener(_onCommandChanged);
     deleteHabitCommand.addListener(_onCommandChanged);
     _habitRepository.snapshot.addListener(_onSnapshotChanged);
+    _syncLastSelectedEndOfDayTime();
     unawaited(loadNotificationStatus());
   }
 
@@ -57,6 +58,10 @@ final class SettingsViewModel extends ChangeNotifier {
   NotificationPermissionStatus _permissionStatus;
   ExactAlarmPermissionStatus _exactAlarmStatus =
       ExactAlarmPermissionStatus.notApplicable;
+  HabitReminder _lastSelectedEndOfDayTime = const HabitReminder(
+    hour: kDefaultEndOfDayHour,
+    minute: kDefaultEndOfDayMinute,
+  );
   String? _observedTimezone;
   bool _isRequestingPermission = false;
   bool _disposed = false;
@@ -111,6 +116,18 @@ final class SettingsViewModel extends ChangeNotifier {
   /// Whether a notification permission prompt or re-check is in flight.
   bool get isRequestingPermission => _isRequestingPermission;
 
+  /// Whether the optional daily end-of-day reminder is enabled.
+  bool get endOfDayReminderEnabled =>
+      snapshot.settings.endOfDayReminder != null;
+
+  /// Persisted daily end-of-day reminder time, or `null` when disabled.
+  HabitReminder? get endOfDayReminder => snapshot.settings.endOfDayReminder;
+
+  /// Active end-of-day reminder time when enabled, or the most recently
+  /// selected time (default `20:00`) when disabled.
+  HabitReminder get effectiveEndOfDayReminderTime =>
+      snapshot.settings.endOfDayReminder ?? _lastSelectedEndOfDayTime;
+
   /// Computes deterministic streak metrics for [habit].
   HabitStreakSummary streakSummaryFor(Habit habit) {
     final LocalDate today = LocalDate.today(_clock);
@@ -150,6 +167,138 @@ final class SettingsViewModel extends ChangeNotifier {
     return _habitRepository.updateSettings(
       snapshot.settings.copyWith(themePresetId: presetId),
     );
+  }
+
+  /// Enables or disables the optional daily end-of-day reminder, persisting the
+  /// preference and synchronizing or cancelling the OS reminder immediately.
+  Future<Result<HabitSettings>> setEndOfDayReminderEnabled({
+    required bool enabled,
+  }) async {
+    if (_disposed || snapshot.health is! StorageHealthReady) {
+      return Result<HabitSettings>.error(
+        AppException.fromCode(
+          snapshot.health is StorageHealthCorrupted
+              ? DomainErrorCode.storageCorrupted
+              : DomainErrorCode.storageWriteFailed,
+        ),
+      );
+    }
+    if (enabled == endOfDayReminderEnabled) {
+      return Result<HabitSettings>.ok(snapshot.settings);
+    }
+
+    final HabitReminder? nextReminder = enabled
+        ? effectiveEndOfDayReminderTime
+        : null;
+    final Result<HabitSettings> result = await _habitRepository.updateSettings(
+      snapshot.settings.copyWith(endOfDayReminder: nextReminder),
+    );
+    if (result case Error<HabitSettings>()) {
+      return result;
+    }
+
+    if (!enabled) {
+      await _reminderService.syncEndOfDayReminder(null);
+      return result;
+    }
+
+    if (_disposed) {
+      return result;
+    }
+
+    final NotificationPermissionStatus currentPermission =
+        await _reminderService.getPermissionStatus();
+    if (_disposed) {
+      return result;
+    }
+    _permissionStatus = currentPermission;
+
+    HabitSettings latestSettings = snapshot.settings;
+    final bool shouldRequestPermission =
+        remindersSupported &&
+        (currentPermission == NotificationPermissionStatus.notDetermined ||
+            (currentPermission == NotificationPermissionStatus.denied &&
+                !latestSettings.notificationsPermissionPrompted));
+    if (shouldRequestPermission) {
+      final NotificationPermissionStatus nextPermission = await _reminderService
+          .requestPermission();
+      if (_disposed) {
+        return result;
+      }
+      _permissionStatus = nextPermission;
+      latestSettings = snapshot.settings;
+      if (!latestSettings.notificationsPermissionPrompted &&
+          nextPermission != NotificationPermissionStatus.unsupported) {
+        final Result<HabitSettings> promptUpdate = await _habitRepository
+            .updateSettings(
+              latestSettings.copyWith(notificationsPermissionPrompted: true),
+            );
+        if (promptUpdate case Ok<HabitSettings>(
+          value: final HabitSettings updated,
+        )) {
+          latestSettings = updated;
+        }
+      }
+    }
+
+    if (_disposed) {
+      return Result<HabitSettings>.ok(latestSettings);
+    }
+    final NotificationSyncOutcome syncOutcome = await _reminderService
+        .syncEndOfDayReminder(nextReminder);
+    if (!_disposed) {
+      _permissionStatus = syncOutcome.permissionStatus;
+      _exactAlarmStatus = syncOutcome.exactAlarmStatus;
+      notifyListeners();
+    }
+    return Result<HabitSettings>.ok(latestSettings);
+  }
+
+  /// Updates and persists the daily end-of-day reminder time (`hour: 0..23`,
+  /// `minute: 0..59`) and reschedules the OS reminder immediately.
+  Future<Result<HabitSettings>> setEndOfDayReminderTime({
+    required int hour,
+    required int minute,
+  }) async {
+    if (_disposed || snapshot.health is! StorageHealthReady) {
+      return Result<HabitSettings>.error(
+        AppException.fromCode(
+          snapshot.health is StorageHealthCorrupted
+              ? DomainErrorCode.storageCorrupted
+              : DomainErrorCode.storageWriteFailed,
+        ),
+      );
+    }
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      return Result<HabitSettings>.error(
+        AppException.fromCode(DomainErrorCode.validationReminderTimeInvalid),
+      );
+    }
+
+    final HabitReminder nextReminder = HabitReminder(
+      hour: hour,
+      minute: minute,
+    );
+    final Result<HabitSettings> result = await _habitRepository.updateSettings(
+      snapshot.settings.copyWith(endOfDayReminder: nextReminder),
+    );
+    if (result case Error<HabitSettings>()) {
+      return result;
+    }
+
+    _lastSelectedEndOfDayTime = nextReminder;
+    if (_disposed) {
+      return result;
+    }
+
+    final NotificationSyncOutcome syncOutcome = await _reminderService
+        .syncEndOfDayReminder(nextReminder);
+    if (!_disposed) {
+      _permissionStatus = syncOutcome.permissionStatus;
+      _exactAlarmStatus = syncOutcome.exactAlarmStatus;
+      notifyListeners();
+    }
+    return result;
   }
 
   /// Reads current notification permission, exact-alarm status, and device
@@ -206,6 +355,7 @@ final class SettingsViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         snapshot.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+        endOfDayReminder: snapshot.settings.endOfDayReminder,
       );
     }
     if (!_disposed) {
@@ -246,6 +396,7 @@ final class SettingsViewModel extends ChangeNotifier {
           await _reminderService.reconcileAll(
             snapshot.activeHabits,
             resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+            endOfDayReminder: snapshot.settings.endOfDayReminder,
           );
         }
       }
@@ -273,6 +424,7 @@ final class SettingsViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         snapshot.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+        endOfDayReminder: snapshot.settings.endOfDayReminder,
       );
     }
     if (!_disposed) {
@@ -373,13 +525,22 @@ final class SettingsViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         nextSnapshot.activeHabits,
         resolvedTodayHabitIds: const <String>{},
+        endOfDayReminder: nextSnapshot.settings.endOfDayReminder,
       );
     }
     return result;
   }
 
+  void _syncLastSelectedEndOfDayTime() {
+    final HabitReminder? persisted = snapshot.settings.endOfDayReminder;
+    if (persisted != null) {
+      _lastSelectedEndOfDayTime = persisted;
+    }
+  }
+
   void _onSnapshotChanged() {
     if (!_disposed) {
+      _syncLastSelectedEndOfDayTime();
       notifyListeners();
     }
   }
