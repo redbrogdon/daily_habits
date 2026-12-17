@@ -68,7 +68,11 @@ dart format --output=none --set-exit-if-changed .
 flutter analyze --fatal-warnings
 flutter test
 flutter build web --no-pub
+flutter build apk --release --no-pub
+flutter build ios --no-codesign --no-pub
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs formatting, static analysis, Flutter tests, and Web, Android, and iOS builds automatically on pushes to `main` and pull requests.
 
 ## Architecture & Documentation
 
