@@ -287,6 +287,18 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
           if (!mounted) {
             return;
           }
+          final HabitStoreSnapshot freshSnap = _habitRepository.snapshot.value;
+          if (freshSnap.health is StorageHealthReady &&
+              freshSnap.settings.endOfDayReminder != null) {
+            await _reminderService.syncEndOfDayReminder(
+              freshSnap.settings.endOfDayReminder,
+              activeHabits: freshSnap.activeHabits,
+              resolvedTodayHabitIds: _resolvedTodayHabitIds(freshSnap),
+            );
+            if (!mounted) {
+              return;
+            }
+          }
           _todayViewModel.refreshDate();
           _historyViewModel.refreshDate();
         }
@@ -638,11 +650,24 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
     if (!mounted) {
       return;
     }
-    if (statusResult is Ok<HabitTodayStatus> && habit.reminder != null) {
-      await _reminderService.syncHabit(habit, isResolvedToday: true);
-    }
-    if (!mounted) {
-      return;
+    if (statusResult is Ok<HabitTodayStatus>) {
+      if (habit.reminder != null) {
+        await _reminderService.syncHabit(habit, isResolvedToday: true);
+        if (!mounted) {
+          return;
+        }
+      }
+      final HabitStoreSnapshot updatedSnap = _habitRepository.snapshot.value;
+      if (updatedSnap.settings.endOfDayReminder != null) {
+        await _reminderService.syncEndOfDayReminder(
+          updatedSnap.settings.endOfDayReminder,
+          activeHabits: updatedSnap.activeHabits,
+          resolvedTodayHabitIds: _resolvedTodayHabitIds(updatedSnap),
+        );
+        if (!mounted) {
+          return;
+        }
+      }
     }
     _todayViewModel.refreshDate();
     _historyViewModel.refreshDate();

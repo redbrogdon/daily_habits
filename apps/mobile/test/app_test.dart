@@ -784,6 +784,345 @@ void main() {
         check(reminderService.endOfDayReminder).equals(eod);
       },
     );
+
+    testWidgets(
+      'startup and resume reconcileAll suppress EoD when all scheduled-today '
+      'habits are resolved and arm EoD when at least one remains pending',
+      (WidgetTester tester) async {
+        DateTime currentNow = DateTime(2026, 6, 15, 9, 0); // Monday
+        final FakeLocalStorageService storage = FakeLocalStorageService(
+          clock: () => currentNow,
+        );
+        final LocalHabitRepository seedRepo = LocalHabitRepository(
+          storage: storage,
+          clock: () => currentNow,
+        );
+        late final Habit habitDailyNoReminder;
+        late final Habit habitMondayOnly;
+        late final Habit habitTuesdayOnly;
+        try {
+          await seedRepo.load();
+          habitDailyNoReminder = (await seedRepo.createHabit(
+            const HabitDraft(title: 'Drink water', reminder: null),
+          ) as Ok<Habit>).value;
+          habitMondayOnly = (await seedRepo.createHabit(
+            HabitDraft(
+              title: 'Monday planning',
+              schedule: HabitSchedule.specificWeekdays(const <int>[1]),
+              reminder: const HabitReminder(hour: 8, minute: 0),
+            ),
+          ) as Ok<Habit>).value;
+          habitTuesdayOnly = (await seedRepo.createHabit(
+            HabitDraft(
+              title: 'Tuesday review',
+              schedule: HabitSchedule.specificWeekdays(const <int>[2]),
+              reminder: const HabitReminder(hour: 8, minute: 30),
+            ),
+          ) as Ok<Habit>).value;
+          await seedRepo.updateSettings(
+            const HabitSettings(
+              endOfDayReminder: HabitReminder(hour: 20, minute: 30),
+            ),
+          );
+          // Resolve all habits scheduled on Monday (completed + skipped);
+          // Tuesday-only habit remains pending but is unscheduled today.
+          await seedRepo.setHabitDayStatus(
+            habitId: habitDailyNoReminder.id,
+            date: _monday,
+            status: HabitTodayStatus.completed,
+          );
+          await seedRepo.setHabitDayStatus(
+            habitId: habitMondayOnly.id,
+            date: _monday,
+            status: HabitTodayStatus.skipped,
+          );
+        } finally {
+          seedRepo.dispose();
+        }
+
+        final LocalHabitRepository appRepo = LocalHabitRepository(
+          storage: storage,
+          clock: () => currentNow,
+        );
+        addTearDown(appRepo.dispose);
+
+        final FakeReminderNotificationService reminderService =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.granted,
+              clock: () => currentNow,
+            );
+
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: storage,
+            habitRepository: appRepo,
+            reminderNotificationService: reminderService,
+            clock: () => currentNow,
+            themeMode: ThemeMode.light,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Startup reconcileAll keeps setting but suppresses EoD trigger.
+        check(reminderService.reconcileCallCount).equals(1);
+        check(reminderService.endOfDayReminder)
+            .equals(const HabitReminder(hour: 20, minute: 30));
+        check(
+          reminderService.scheduledTriggers.containsKey(
+            kEndOfDayNotificationId,
+          ),
+        ).isFalse;
+
+        // Roll over to Tuesday (habitDailyNoReminder & habitTuesdayOnly pending).
+        currentNow = DateTime(2026, 6, 16, 8, 0);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+
+        check(reminderService.reconcileCallCount).equals(2);
+        check(
+          reminderService.scheduledTriggers.containsKey(
+            kEndOfDayNotificationId,
+          ),
+        ).isTrue;
+
+        // Advance to Wednesday and resolve the only Wednesday-scheduled habit
+        // before resume triggers reconcileAll.
+        const LocalDate wednesday = LocalDate(year: 2026, month: 6, day: 17);
+        currentNow = DateTime(2026, 6, 17, 8, 0);
+        final Result<HabitTodayStatus> wednesdayResult = await appRepo
+            .setHabitDayStatus(
+              habitId: habitDailyNoReminder.id,
+              date: wednesday,
+              status: HabitTodayStatus.completed,
+            );
+        check(wednesdayResult).isA<Ok<HabitTodayStatus>>();
+        check(habitTuesdayOnly.schedule.isScheduledOn(wednesday)).isFalse;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+
+        check(reminderService.reconcileCallCount).equals(3);
+        check(
+          reminderService.scheduledTriggers.containsKey(
+            kEndOfDayNotificationId,
+          ),
+        ).isFalse;
+      },
+    );
+
+    testWidgets(
+      'foreground Mark done and Skipped notification actions keep EoD armed '
+      'while pending habits remain and cancel EoD when last habit resolves',
+      (WidgetTester tester) async {
+        final FakeLocalStorageService storage = FakeLocalStorageService(
+          clock: _mondayMorning,
+        );
+        final LocalHabitRepository repo = LocalHabitRepository(
+          storage: storage,
+          clock: _mondayMorning,
+        );
+        addTearDown(repo.dispose);
+        await repo.load();
+        final Habit habitA = (await repo.createHabit(
+          const HabitDraft(
+            title: 'Habit A',
+            reminder: HabitReminder(hour: 8, minute: 0),
+          ),
+        ) as Ok<Habit>).value;
+        final Habit habitB = (await repo.createHabit(
+          const HabitDraft(
+            title: 'Habit B',
+            reminder: HabitReminder(hour: 8, minute: 30),
+          ),
+        ) as Ok<Habit>).value;
+        await repo.updateSettings(
+          const HabitSettings(
+            endOfDayReminder: HabitReminder(hour: 20, minute: 30),
+          ),
+        );
+
+        final FakeReminderNotificationService reminderService =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.granted,
+              clock: _mondayMorning,
+            );
+
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: storage,
+            habitRepository: repo,
+            reminderNotificationService: reminderService,
+            clock: _mondayMorning,
+            themeMode: ThemeMode.light,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        check(
+          reminderService.scheduledTriggers.containsKey(
+            kEndOfDayNotificationId,
+          ),
+        ).isTrue;
+
+        // Resolving 1 of 2 pending habits keeps EoD armed.
+        reminderService.simulateNotificationAction(
+          habitId: habitA.id,
+          actionId: kNotificationActionMarkDone,
+        );
+        await tester.pumpAndSettle();
+
+        check(repo.snapshot.value.statusOn(habitA.id, _monday))
+            .equals(HabitTodayStatus.completed);
+        check(reminderService.syncEndOfDayEligibleCalls.last).isTrue;
+        check(
+          reminderService.scheduledTriggers.containsKey(
+            kEndOfDayNotificationId,
+          ),
+        ).isTrue;
+
+        // Resolving the last pending habit via Skipped cancels EoD.
+        reminderService.simulateNotificationAction(
+          habitId: habitB.id,
+          actionId: kNotificationActionSkipToday,
+        );
+        await tester.pumpAndSettle();
+
+        check(repo.snapshot.value.statusOn(habitB.id, _monday))
+            .equals(HabitTodayStatus.skipped);
+        check(reminderService.syncEndOfDayEligibleCalls.last).isFalse;
+        check(
+          reminderService.scheduledTriggers.containsKey(
+            kEndOfDayNotificationId,
+          ),
+        ).isFalse;
+        check(reminderService.endOfDayReminder)
+            .equals(const HabitReminder(hour: 20, minute: 30));
+      },
+    );
+
+    testWidgets(
+      'draining pending native actions on same-day resume updates EoD when '
+      'resolving the last pending habit',
+      (WidgetTester tester) async {
+        final FakeLocalStorageService storage = FakeLocalStorageService(
+          clock: _mondayMorning,
+        );
+        final LocalHabitRepository repo = LocalHabitRepository(
+          storage: storage,
+          clock: _mondayMorning,
+        );
+        addTearDown(repo.dispose);
+        await repo.load();
+        final Habit habitA = (await repo.createHabit(
+          const HabitDraft(
+            title: 'Morning stretch',
+            reminder: HabitReminder(hour: 8, minute: 0),
+          ),
+        ) as Ok<Habit>).value;
+        final Habit habitB = (await repo.createHabit(
+          const HabitDraft(
+            title: 'Journal',
+            reminder: HabitReminder(hour: 8, minute: 30),
+          ),
+        ) as Ok<Habit>).value;
+        await repo.updateSettings(
+          const HabitSettings(
+            endOfDayReminder: HabitReminder(hour: 20, minute: 30),
+          ),
+        );
+
+        final FakeReminderNotificationService reminderService =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.granted,
+              clock: _mondayMorning,
+            );
+
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: storage,
+            habitRepository: repo,
+            reminderNotificationService: reminderService,
+            clock: _mondayMorning,
+            themeMode: ThemeMode.light,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        check(reminderService.reconcileCallCount).equals(1);
+        check(
+          reminderService.scheduledTriggers.containsKey(
+            kEndOfDayNotificationId,
+          ),
+        ).isTrue;
+
+        // Same-day resume draining 1 of 2 pending habits keeps EoD armed.
+        reminderService.enqueuePendingNativeAction(
+          PendingNativeReminderAction(
+            id: 'act_eod_1',
+            habitId: habitA.id,
+            actionId: kNotificationActionMarkDone,
+            date: _monday,
+            recordedAtEpochMs: 1781514000000,
+          ),
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+
+        check(reminderService.reconcileCallCount).equals(1);
+        check(reminderService.acknowledgedNativeActionIds)
+            .deepEquals(<String>['act_eod_1']);
+        check(
+          reminderService.scheduledTriggers.containsKey(
+            kEndOfDayNotificationId,
+          ),
+        ).isTrue;
+
+        // Same-day resume draining the final pending habit cancels EoD.
+        reminderService.enqueuePendingNativeAction(
+          PendingNativeReminderAction(
+            id: 'act_eod_2',
+            habitId: habitB.id,
+            actionId: kNotificationActionSkipToday,
+            date: _monday,
+            recordedAtEpochMs: 1781515000000,
+          ),
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+
+        check(reminderService.reconcileCallCount).equals(1);
+        check(reminderService.acknowledgedNativeActionIds)
+            .deepEquals(<String>['act_eod_1', 'act_eod_2']);
+        check(repo.snapshot.value.statusOn(habitA.id, _monday))
+            .equals(HabitTodayStatus.completed);
+        check(repo.snapshot.value.statusOn(habitB.id, _monday))
+            .equals(HabitTodayStatus.skipped);
+        check(
+          reminderService.scheduledTriggers.containsKey(
+            kEndOfDayNotificationId,
+          ),
+        ).isFalse;
+      },
+    );
   });
 }
 
@@ -847,8 +1186,14 @@ final class _ColdStartEndOfDayReminderService
 
   @override
   Future<NotificationSyncOutcome> syncEndOfDayReminder(
-    HabitReminder? reminder,
-  ) => _inner.syncEndOfDayReminder(reminder);
+    HabitReminder? reminder, {
+    List<Habit> activeHabits = const <Habit>[],
+    Set<String> resolvedTodayHabitIds = const <String>{},
+  }) => _inner.syncEndOfDayReminder(
+    reminder,
+    activeHabits: activeHabits,
+    resolvedTodayHabitIds: resolvedTodayHabitIds,
+  );
 
   @override
   Future<NotificationSyncOutcome> reconcileAll(

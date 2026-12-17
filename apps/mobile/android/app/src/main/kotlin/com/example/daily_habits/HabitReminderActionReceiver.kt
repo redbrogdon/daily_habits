@@ -3,6 +3,7 @@ package com.example.daily_habits
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import java.time.LocalDate
 
 /**
  * Unexported `BroadcastReceiver` handling `"Done"`, `"Skipped"`, and `"Snooze"`
@@ -67,6 +68,7 @@ class HabitReminderActionReceiver : BroadcastReceiver() {
             snoozedUntilEpochMs = null,
         )
         HabitReminderStore.updateHabitRecord(context, resolvedRecord)
+        HabitReminderStore.markEodHabitResolvedOnDate(context, habitId, todayIso)
 
         val nextDayTrigger = HabitReminderScheduleMath.nextScheduledBaseTrigger(
             record = resolvedRecord,
@@ -79,6 +81,12 @@ class HabitReminderActionReceiver : BroadcastReceiver() {
             triggerKind = nextDayTrigger.triggerKind,
         )
 
+        cancelOrRescheduleEndOfDayIfResolved(
+            context = context,
+            today = today,
+            nowEpochMs = nowEpochMs,
+        )
+
         HabitReminderStore.enqueuePendingAction(
             context = context,
             habitId = habitId,
@@ -87,5 +95,33 @@ class HabitReminderActionReceiver : BroadcastReceiver() {
             recordedAtEpochMs = nowEpochMs,
         )
         MainActivity.notifyPendingNativeActionsIfAttached()
+    }
+
+    private fun cancelOrRescheduleEndOfDayIfResolved(
+        context: Context,
+        today: LocalDate,
+        nowEpochMs: Long,
+    ) {
+        val eodHabits = HabitReminderStore.getEodHabits(context)
+        if (HabitReminderScheduleMath.hasUnresolvedHabitOnDate(eodHabits, today)) {
+            return
+        }
+        HabitReminderNotifier.cancelEndOfDayNotification(context)
+        val eodConfig = HabitReminderStore.getEndOfDayReminder(context) ?: return
+        val nextEodTriggerEpochMs =
+            HabitReminderScheduleMath.computeNextEndOfDayTriggerEpochMs(
+                hour = eodConfig.hour,
+                minute = eodConfig.minute,
+                nowEpochMs = nowEpochMs,
+                eodHabits = eodHabits,
+            )
+        if (nextEodTriggerEpochMs != null) {
+            HabitReminderAlarmScheduler.scheduleEndOfDayAlarm(
+                context = context,
+                triggerAtEpochMs = nextEodTriggerEpochMs,
+            )
+        } else {
+            HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
+        }
     }
 }

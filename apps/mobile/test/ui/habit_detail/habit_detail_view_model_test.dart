@@ -3,6 +3,7 @@ import 'package:daily_habits/data/repositories/fake_habit_repository.dart';
 import 'package:daily_habits/data/services/fake_reminder_notification_service.dart';
 import 'package:daily_habits/data/services/reminder_notification_service.dart';
 import 'package:daily_habits/domain/models/habit.dart';
+import 'package:daily_habits/domain/models/habit_settings.dart';
 import 'package:daily_habits/domain/models/habit_today_status.dart';
 import 'package:daily_habits/domain/models/local_date.dart';
 import 'package:daily_habits/ui/habit_detail/view_models/habit_detail_view_model.dart';
@@ -156,5 +157,96 @@ void main() {
           )
           .isNull;
     });
+
+    test(
+      'HabitDetailViewModel syncs EoD across toggle, undo, archive, restore, '
+      'and delete even when habit.reminder == null',
+      () async {
+        final Habit habit = Habit(
+          id: 'h_det_no_rem',
+          title: 'Journal',
+          note: '',
+          schedule: const HabitSchedule.daily(),
+          reminder: null,
+          sortOrder: 0,
+          isArchived: false,
+          createdAt: DateTime.utc(2026, 6, 1, 8, 0),
+          updatedAt: DateTime.utc(2026, 6, 1, 8, 0),
+          archivedAt: null,
+        );
+        final FakeHabitRepository repo = FakeHabitRepository(
+          initialHabits: <Habit>[habit],
+          initialSettings: const HabitSettings(
+            endOfDayReminder: HabitReminder(hour: 20, minute: 0),
+          ),
+          clock: _mondayClock,
+        );
+        final FakeReminderNotificationService reminders =
+            FakeReminderNotificationService(clock: _mondayClock);
+        final HabitDetailViewModel vm = HabitDetailViewModel(
+          habitId: 'h_det_no_rem',
+          habitRepository: repo,
+          reminderService: reminders,
+          clock: _mondayClock,
+        );
+        addTearDown(() {
+          vm.dispose();
+          repo.dispose();
+        });
+
+        // Completing today cancels EoD.
+        await vm.toggleDate(_monday);
+        check(reminders.syncCalls).isEmpty;
+        check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+            .isFalse;
+
+        // Undo back to pending re-arms EoD.
+        await vm.restoreDateStatus(
+          date: _monday,
+          previousStatus: HabitTodayStatus.pending,
+        );
+        check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+            .isTrue;
+
+        // Past-date toggle does not disturb EoD sync count.
+        final int eodCallsBeforePast = reminders.syncEndOfDayCalls.length;
+        await vm.toggleDate(_sunday);
+        check(reminders.syncEndOfDayCalls.length).equals(eodCallsBeforePast);
+
+        // Archiving the last unresolved habit cancels EoD.
+        await vm.archiveHabit();
+        check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+            .isFalse;
+
+        // Restoring the habit re-arms EoD.
+        await vm.restoreHabit();
+        check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+            .isTrue;
+
+        // Archiving then permanently deleting keeps EoD cancelled and invokes sync.
+        await vm.archiveHabit();
+        final int callsBeforeDelete = reminders.syncEndOfDayCalls.length;
+        await vm.deleteHabit();
+        check(reminders.syncEndOfDayCalls.length).equals(callsBeforeDelete + 1);
+        check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+            .isFalse;
+
+        // Reconciling when remaining active habit is resolved today keeps EoD
+        // disarmed while preserving the setting.
+        await repo.createHabit(const HabitDraft(title: 'Hydrate'));
+        final String hydrateId = repo.snapshot.value.activeHabits.single.id;
+        await repo.setHabitDayStatus(
+          habitId: hydrateId,
+          date: _monday,
+          status: HabitTodayStatus.skipped,
+        );
+        await vm.recheckPermissionAndReconcile();
+        check(reminders.reconcileResolvedSets.last).contains(hydrateId);
+        check(reminders.endOfDayReminder)
+            .equals(const HabitReminder(hour: 20, minute: 0));
+        check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+            .isFalse;
+      },
+    );
   });
 }

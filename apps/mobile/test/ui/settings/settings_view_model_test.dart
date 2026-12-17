@@ -490,5 +490,83 @@ void main() {
             .equals(const HabitReminder(hour: 20, minute: 0));
       },
     );
+
+    test('conditionally arms and cancels EoD trigger across enable, time edit, '
+        'restore, and delete even for habits with reminder == null', () async {
+      final Habit completedHabit = _sampleHabit(
+        id: 'h_done',
+        title: 'Morning stretch',
+        reminder: null,
+      );
+      final Habit archivedNoReminder = _sampleHabit(
+        id: 'h_arch_no_rem',
+        title: 'Evening walk',
+        reminder: null,
+        archivedAt: DateTime.utc(2026, 6, 10, 8, 0),
+      );
+      final FakeHabitRepository repository = FakeHabitRepository(
+        initialHabits: <Habit>[completedHabit, archivedNoReminder],
+        initialCompletions: <LocalDate, Set<String>>{
+          _monday: <String>{'h_done'},
+        },
+        clock: _mondayClock,
+      );
+      final FakeReminderNotificationService reminderService =
+          FakeReminderNotificationService(
+            permissionStatus: NotificationPermissionStatus.granted,
+            clock: _mondayClock,
+          );
+      final SettingsViewModel vm = SettingsViewModel(
+        habitRepository: repository,
+        reminderService: reminderService,
+        clock: _mondayClock,
+      );
+      addTearDown(() {
+        vm.dispose();
+        repository.dispose();
+      });
+
+      await Future<void>.delayed(Duration.zero);
+
+      // Enabling EoD when the only active habit is already completed keeps
+      // the OS trigger disarmed while persisting the setting.
+      await vm.setEndOfDayReminderEnabled(enabled: true);
+      check(reminderService.endOfDayReminder)
+          .equals(const HabitReminder(hour: 20, minute: 0));
+      check(
+        reminderService.scheduledTriggers.containsKey(kEndOfDayNotificationId),
+      ).isFalse;
+      check(reminderService.syncEndOfDayEligibleCalls.last).isFalse;
+
+      // Updating EoD time while all active habits are resolved keeps it disarmed.
+      await vm.setEndOfDayReminderTime(hour: 21, minute: 0);
+      check(
+        reminderService.scheduledTriggers.containsKey(kEndOfDayNotificationId),
+      ).isFalse;
+
+      // Restoring an unresolved reminder == null habit arms EoD trigger.
+      await vm.restoreHabit('h_arch_no_rem');
+      check(reminderService.syncCalls).isEmpty;
+      check(
+        reminderService.scheduledTriggers.containsKey(kEndOfDayNotificationId),
+      ).isTrue;
+      check(reminderService.syncEndOfDayEligibleCalls.last).isTrue;
+
+      // Changing EoD time while an unresolved habit exists updates the armed trigger.
+      await vm.setEndOfDayReminderTime(hour: 21, minute: 30);
+      check(reminderService.scheduledTriggers[kEndOfDayNotificationId]!.hour)
+          .equals(21);
+      check(reminderService.scheduledTriggers[kEndOfDayNotificationId]!.minute)
+          .equals(30);
+
+      // Archiving then deleting the habit re-syncs EoD and leaves it cancelled.
+      await repository.archiveHabit('h_arch_no_rem');
+      final Result<void> deleteResult = await vm.deleteHabit('h_arch_no_rem');
+      check(deleteResult).isA<Ok<void>>();
+      check(
+        reminderService.scheduledTriggers.containsKey(kEndOfDayNotificationId),
+      ).isFalse;
+      check(reminderService.syncEndOfDayEligibleCalls.last).isFalse;
+    });
   });
 }

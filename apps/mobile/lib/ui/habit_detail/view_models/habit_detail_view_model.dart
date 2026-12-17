@@ -348,6 +348,7 @@ final class HabitDetailViewModel extends ChangeNotifier {
     final Result<Habit> result = await _habitRepository.archiveHabit(habitId);
     if (result is Ok<Habit>) {
       await _reminderService.cancelHabit(habitId);
+      await _syncEndOfDayReminderIfEnabled();
     }
     return result;
   }
@@ -366,6 +367,7 @@ final class HabitDetailViewModel extends ChangeNotifier {
           isResolvedToday: isResolvedToday,
         );
       }
+      await _syncEndOfDayReminderIfEnabled();
     }
     return result;
   }
@@ -375,6 +377,7 @@ final class HabitDetailViewModel extends ChangeNotifier {
     final Result<void> result = await _habitRepository.deleteHabit(habitId);
     if (result is Ok<void>) {
       await _reminderService.cancelHabit(habitId);
+      await _syncEndOfDayReminderIfEnabled();
     }
     return result;
   }
@@ -438,6 +441,21 @@ final class HabitDetailViewModel extends ChangeNotifier {
     };
   }
 
+  Future<void> _syncEndOfDayReminderIfEnabled() async {
+    if (_disposed) {
+      return;
+    }
+    final HabitReminder? endOfDayReminder = snapshot.settings.endOfDayReminder;
+    if (endOfDayReminder == null) {
+      return;
+    }
+    await _reminderService.syncEndOfDayReminder(
+      endOfDayReminder,
+      activeHabits: snapshot.activeHabits,
+      resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+    );
+  }
+
   Future<void> _syncReminderForTodayIfNeeded({
     required bool wasResolved,
     required LocalDate today,
@@ -446,17 +464,17 @@ final class HabitDetailViewModel extends ChangeNotifier {
       return;
     }
     final Habit? target = habit;
-    if (target == null || target.isArchived || target.reminder == null) {
-      return;
+    if (target != null && !target.isArchived && target.reminder != null) {
+      final bool isResolved =
+          snapshot.statusOn(target.id, today) != HabitTodayStatus.pending;
+      final bool rearmIfPast = wasResolved && !isResolved;
+      await _reminderService.syncHabit(
+        target,
+        isResolvedToday: isResolved,
+        rearmIfPastToday: rearmIfPast,
+      );
     }
-    final bool isResolved =
-        snapshot.statusOn(target.id, today) != HabitTodayStatus.pending;
-    final bool rearmIfPast = wasResolved && !isResolved;
-    await _reminderService.syncHabit(
-      target,
-      isResolvedToday: isResolved,
-      rearmIfPastToday: rearmIfPast,
-    );
+    await _syncEndOfDayReminderIfEnabled();
   }
 
   void _onSnapshotChanged() {

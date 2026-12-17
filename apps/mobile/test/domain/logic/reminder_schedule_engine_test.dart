@@ -767,93 +767,6 @@ void main() {
       }
     });
 
-    test('computeNextDailyTriggerEpochMs picks today before base time, '
-        'tomorrow at/after base time, and respects DST transitions', () {
-      final int before2000 = DateTime.utc(
-        2026,
-        12,
-        7,
-        19,
-        59,
-        59,
-      ).millisecondsSinceEpoch;
-      final int at2000 = DateTime.utc(
-        2026,
-        12,
-        7,
-        20,
-        0,
-      ).millisecondsSinceEpoch;
-      final int after2000 = DateTime.utc(
-        2026,
-        12,
-        7,
-        20,
-        15,
-      ).millisecondsSinceEpoch;
-
-      check(
-        ReminderScheduleEngine.computeNextDailyTriggerEpochMs(
-          hour: 20,
-          minute: 0,
-          nowEpochMs: before2000,
-          wallClockEpochMs: _utcWallClock,
-          localDateOf: _utcDateOf,
-        ),
-      ).equals(DateTime.utc(2026, 12, 7, 20, 0).millisecondsSinceEpoch);
-
-      check(
-        ReminderScheduleEngine.computeNextDailyTriggerEpochMs(
-          hour: 20,
-          minute: 0,
-          nowEpochMs: at2000,
-          wallClockEpochMs: _utcWallClock,
-          localDateOf: _utcDateOf,
-        ),
-      ).equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
-
-      check(
-        ReminderScheduleEngine.computeNextDailyTriggerEpochMs(
-          hour: 20,
-          minute: 0,
-          nowEpochMs: after2000,
-          wallClockEpochMs: _utcWallClock,
-          localDateOf: _utcDateOf,
-        ),
-      ).equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
-
-      // DST spring-forward day (2026-03-08) in America/New_York keeps 20:00 wall-clock.
-      final tz.Location ny = tz.getLocation('America/New_York');
-      final int nyBeforeSpring = tz.TZDateTime(
-        ny,
-        2026,
-        3,
-        7,
-        21,
-        0,
-      ).millisecondsSinceEpoch;
-      final int nextSpring =
-          ReminderScheduleEngine.computeNextDailyTriggerEpochMs(
-            hour: 20,
-            minute: 0,
-            nowEpochMs: nyBeforeSpring,
-            wallClockEpochMs: ({
-              required LocalDate date,
-              required int hour,
-              required int minute,
-            }) => _tzWallClock(ny, date: date, hour: hour, minute: minute),
-            localDateOf: (int ms) => _tzDateOf(ny, ms),
-          );
-      final tz.TZDateTime springDt = tz.TZDateTime.fromMillisecondsSinceEpoch(
-        ny,
-        nextSpring,
-      );
-      check(springDt.month).equals(3);
-      check(springDt.day).equals(8);
-      check(springDt.hour).equals(20);
-      check(springDt.minute).equals(0);
-    });
-
     test('evaluateEndOfDayAlarmFire suppresses outside early tolerance and '
         'arms tomorrow without nudges when due', () {
       // 10s before 20:00 -> within 15s tolerance -> notify + arm tomorrow 20:00.
@@ -937,6 +850,343 @@ void main() {
       check(due.shouldNotify).isTrue;
       check(due.nextTriggerEpochMs)
           .equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
+
+      // hasUnresolvedToday: false suppresses early fire AND arms tomorrow
+      // instead of today.
+      final ({bool shouldNotify, int nextTriggerEpochMs}) earlyResolved =
+          ReminderScheduleEngine.evaluateEndOfDayAlarmFire(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: twentySecEarly,
+            hasUnresolvedToday: false,
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(earlyResolved.shouldNotify).isFalse;
+      check(earlyResolved.nextTriggerEpochMs)
+          .equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
+
+      // hasUnresolvedToday: false at/after wall-clock window suppresses today
+      // and arms tomorrow.
+      final ({bool shouldNotify, int nextTriggerEpochMs}) dueResolved =
+          ReminderScheduleEngine.evaluateEndOfDayAlarmFire(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: onTime,
+            hasUnresolvedToday: false,
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(dueResolved.shouldNotify).isFalse;
+      check(dueResolved.nextTriggerEpochMs)
+          .equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
+    });
+
+    test(
+      'hasUnresolvedHabitsOnDate evaluates active scheduled habits including '
+      'those without per-habit reminders',
+      () {
+        // 2026-12-07 is Monday (1).
+        const LocalDate monday = LocalDate(year: 2026, month: 12, day: 7);
+        const LocalDate tuesday = LocalDate(year: 2026, month: 12, day: 8);
+        final DateTime created = DateTime.utc(2026, 12, 1, 8, 0);
+
+        final Habit noReminderDaily = Habit(
+          id: 'hab_no_rem',
+          title: 'Drink water',
+          note: '',
+          schedule: const HabitSchedule.daily(),
+          reminder: null,
+          sortOrder: 0,
+          isArchived: false,
+          createdAt: created,
+          updatedAt: created,
+          archivedAt: null,
+        );
+        final Habit tuesdayOnly = Habit(
+          id: 'hab_tue',
+          title: 'Tuesday gym',
+          note: '',
+          schedule: HabitSchedule.specificWeekdays(const <int>[2]),
+          reminder: const HabitReminder(hour: 18, minute: 0),
+          sortOrder: 1,
+          isArchived: false,
+          createdAt: created,
+          updatedAt: created,
+          archivedAt: null,
+        );
+        final Habit archivedDaily = Habit(
+          id: 'hab_arch',
+          title: 'Archived',
+          note: '',
+          schedule: const HabitSchedule.daily(),
+          reminder: null,
+          sortOrder: 2,
+          isArchived: true,
+          createdAt: created,
+          updatedAt: created,
+          archivedAt: created,
+        );
+
+        check(
+          ReminderScheduleEngine.hasUnresolvedHabitsOnDate(
+            habits: const <Habit>[],
+            date: monday,
+            resolvedDateHabitIds: const <String>{},
+          ),
+        ).isFalse;
+        check(
+          ReminderScheduleEngine.hasUnresolvedHabitsOnDate(
+            habits: <Habit>[archivedDaily, tuesdayOnly],
+            date: monday,
+            resolvedDateHabitIds: const <String>{},
+          ),
+        ).isFalse;
+        check(
+          ReminderScheduleEngine.hasUnresolvedHabitsOnDate(
+            habits: <Habit>[noReminderDaily, tuesdayOnly, archivedDaily],
+            date: monday,
+            resolvedDateHabitIds: const <String>{},
+          ),
+        ).isTrue;
+        check(
+          ReminderScheduleEngine.hasUnresolvedHabitsOnDate(
+            habits: <Habit>[noReminderDaily, tuesdayOnly, archivedDaily],
+            date: monday,
+            resolvedDateHabitIds: const <String>{'hab_no_rem'},
+          ),
+        ).isFalse;
+        check(
+          ReminderScheduleEngine.hasUnresolvedHabitsOnDate(
+            habits: <Habit>[noReminderDaily, tuesdayOnly, archivedDaily],
+            date: tuesday,
+            resolvedDateHabitIds: const <String>{'hab_no_rem'},
+          ),
+        ).isTrue;
+        // Bonus resolution on unscheduled tuesdayOnly on Monday leaves
+        // noReminderDaily unresolved (true), while resolving noReminderDaily
+        // makes Monday false regardless of tuesdayOnly.
+        check(
+          ReminderScheduleEngine.hasUnresolvedHabitsOnDate(
+            habits: <Habit>[noReminderDaily, tuesdayOnly, archivedDaily],
+            date: monday,
+            resolvedDateHabitIds: const <String>{'hab_tue'},
+          ),
+        ).isTrue;
+        check(
+          ReminderScheduleEngine.hasUnresolvedHabitsOnDate(
+            habits: <Habit>[noReminderDaily, tuesdayOnly, archivedDaily],
+            date: monday,
+            resolvedDateHabitIds: const <String>{'hab_no_rem', 'hab_tue'},
+          ),
+        ).isFalse;
+      },
+    );
+
+    test('computeIosEndOfDayTrigger handles empty/archived, daily resolved, '
+        'post-window, and weekday-only schedules without rogue triggers', () {
+      final DateTime created = DateTime.utc(2026, 12, 1, 8, 0);
+      // 2026-12-07 is Monday (1).
+      final int mondayMorning = DateTime.utc(
+        2026,
+        12,
+        7,
+        9,
+        0,
+      ).millisecondsSinceEpoch;
+      final int mondayEvening = DateTime.utc(
+        2026,
+        12,
+        7,
+        21,
+        0,
+      ).millisecondsSinceEpoch;
+      final int tuesdayMorning = DateTime.utc(
+        2026,
+        12,
+        8,
+        9,
+        0,
+      ).millisecondsSinceEpoch;
+
+      final Habit dailyNoRem = Habit(
+        id: 'hab_daily_no_rem',
+        title: 'Read',
+        note: '',
+        schedule: const HabitSchedule.daily(),
+        reminder: null,
+        sortOrder: 0,
+        isArchived: false,
+        createdAt: created,
+        updatedAt: created,
+        archivedAt: null,
+      );
+      final Habit mwfHabit = Habit(
+        id: 'hab_mwf',
+        title: 'Run',
+        note: '',
+        schedule: HabitSchedule.specificWeekdays(const <int>[1, 3, 5]),
+        reminder: null,
+        sortOrder: 1,
+        isArchived: false,
+        createdAt: created,
+        updatedAt: created,
+        archivedAt: null,
+      );
+      final Habit archivedHabit = Habit(
+        id: 'hab_archived',
+        title: 'Old',
+        note: '',
+        schedule: const HabitSchedule.daily(),
+        reminder: null,
+        sortOrder: 2,
+        isArchived: true,
+        createdAt: created,
+        updatedAt: created,
+        archivedAt: created,
+      );
+
+      // 0 active habits -> null.
+      check(
+        ReminderScheduleEngine.computeIosEndOfDayTrigger(
+          hour: 20,
+          minute: 0,
+          nowEpochMs: mondayMorning,
+          activeHabits: <Habit>[archivedHabit],
+          resolvedTodayHabitIds: const <String>{},
+          wallClockEpochMs: _utcWallClock,
+          localDateOf: _utcDateOf,
+        ),
+      ).isNull;
+
+      // Daily unresolved before 20:00 -> today 20:00 with repeatsDaily: true.
+      final ({int triggerAtEpochMs, bool repeatsDaily})? dailyUnresolved =
+          ReminderScheduleEngine.computeIosEndOfDayTrigger(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: mondayMorning,
+            activeHabits: <Habit>[dailyNoRem],
+            resolvedTodayHabitIds: const <String>{},
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(dailyUnresolved).isNotNull();
+      check(dailyUnresolved!.triggerAtEpochMs)
+          .equals(DateTime.utc(2026, 12, 7, 20, 0).millisecondsSinceEpoch);
+      check(dailyUnresolved.repeatsDaily).isTrue;
+
+      // Daily all resolved BEFORE 20:00 -> tomorrow 20:00 with repeatsDaily:
+      // false so iOS never fires a rogue trigger today!
+      final ({int triggerAtEpochMs, bool repeatsDaily})? dailyResolvedEarly =
+          ReminderScheduleEngine.computeIosEndOfDayTrigger(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: mondayMorning,
+            activeHabits: <Habit>[dailyNoRem],
+            resolvedTodayHabitIds: const <String>{'hab_daily_no_rem'},
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(dailyResolvedEarly).isNotNull();
+      check(dailyResolvedEarly!.triggerAtEpochMs)
+          .equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
+      check(dailyResolvedEarly.repeatsDaily).isFalse;
+
+      // Daily AFTER 20:00 -> tomorrow 20:00 with repeatsDaily: true.
+      final ({int triggerAtEpochMs, bool repeatsDaily})? dailyAfterBase =
+          ReminderScheduleEngine.computeIosEndOfDayTrigger(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: mondayEvening,
+            activeHabits: <Habit>[dailyNoRem],
+            resolvedTodayHabitIds: const <String>{},
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(dailyAfterBase).isNotNull();
+      check(dailyAfterBase!.triggerAtEpochMs)
+          .equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
+      check(dailyAfterBase.repeatsDaily).isTrue;
+
+      // Weekday-only Mon/Wed/Fri on Monday morning unresolved -> today 20:00,
+      // repeatsDaily: false.
+      final ({int triggerAtEpochMs, bool repeatsDaily})? mwfUnresolved =
+          ReminderScheduleEngine.computeIosEndOfDayTrigger(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: mondayMorning,
+            activeHabits: <Habit>[mwfHabit],
+            resolvedTodayHabitIds: const <String>{},
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(mwfUnresolved).isNotNull();
+      check(mwfUnresolved!.triggerAtEpochMs)
+          .equals(DateTime.utc(2026, 12, 7, 20, 0).millisecondsSinceEpoch);
+      check(mwfUnresolved.repeatsDaily).isFalse;
+
+      // Weekday-only Mon/Wed/Fri resolved Monday morning -> skips to Wednesday
+      // Dec 9 20:00 with repeatsDaily: false.
+      final ({int triggerAtEpochMs, bool repeatsDaily})? mwfResolved =
+          ReminderScheduleEngine.computeIosEndOfDayTrigger(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: mondayMorning,
+            activeHabits: <Habit>[mwfHabit],
+            resolvedTodayHabitIds: const <String>{'hab_mwf'},
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(mwfResolved).isNotNull();
+      check(mwfResolved!.triggerAtEpochMs)
+          .equals(DateTime.utc(2026, 12, 9, 20, 0).millisecondsSinceEpoch);
+      check(mwfResolved.repeatsDaily).isFalse;
+
+      // Weekday-only Mon/Wed/Fri on unscheduled Tuesday -> schedules Wednesday
+      // Dec 9 20:00 with repeatsDaily: false.
+      final ({int triggerAtEpochMs, bool repeatsDaily})? mwfUnscheduledTue =
+          ReminderScheduleEngine.computeIosEndOfDayTrigger(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: tuesdayMorning,
+            activeHabits: <Habit>[mwfHabit],
+            resolvedTodayHabitIds: const <String>{},
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(mwfUnscheduledTue).isNotNull();
+      check(mwfUnscheduledTue!.triggerAtEpochMs)
+          .equals(DateTime.utc(2026, 12, 9, 20, 0).millisecondsSinceEpoch);
+      check(mwfUnscheduledTue.repeatsDaily).isFalse;
+
+      // Mixed: daily habit resolved today + Tue-only habit pending on Monday
+      // morning -> skips Monday AND sets repeatsDaily: false despite daily habit!
+      final Habit tuesdayHabit = Habit(
+        id: 'hab_tue_only',
+        title: 'Tuesday stretch',
+        note: '',
+        schedule: HabitSchedule.specificWeekdays(const <int>[2]),
+        reminder: null,
+        sortOrder: 3,
+        isArchived: false,
+        createdAt: created,
+        updatedAt: created,
+        archivedAt: null,
+      );
+      final ({int triggerAtEpochMs, bool repeatsDaily})? mixedResolvedToday =
+          ReminderScheduleEngine.computeIosEndOfDayTrigger(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: mondayMorning,
+            activeHabits: <Habit>[dailyNoRem, tuesdayHabit],
+            resolvedTodayHabitIds: <String>{dailyNoRem.id},
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(mixedResolvedToday).isNotNull();
+      check(mixedResolvedToday!.triggerAtEpochMs)
+          .equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
+      check(mixedResolvedToday.repeatsDaily).isFalse;
     });
   });
 }

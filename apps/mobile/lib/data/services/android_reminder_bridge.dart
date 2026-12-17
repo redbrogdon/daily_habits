@@ -53,9 +53,12 @@ abstract interface class AndroidReminderBridge {
   Future<void> cancelHabit(String habitId);
 
   /// Upserts or cancels the optional single daily end-of-day reminder in native
-  /// storage (`null` cancels and removes it).
+  /// storage (`null` cancels and removes it), storing [eodHabitPayloads] for
+  /// native conditional evaluation.
   Future<AndroidReminderSyncResult> syncEndOfDayReminder({
     required Map<String, Object?>? endOfDayPayload,
+    List<Map<String, Object?>> eodHabitPayloads =
+        const <Map<String, Object?>>[],
     required bool notificationsAllowed,
     int? nowEpochMs,
   });
@@ -65,6 +68,8 @@ abstract interface class AndroidReminderBridge {
   Future<AndroidReminderSyncResult> reconcileAll({
     required List<Map<String, Object?>> habitPayloads,
     Map<String, Object?>? endOfDayPayload,
+    List<Map<String, Object?>> eodHabitPayloads =
+        const <Map<String, Object?>>[],
     required bool notificationsAllowed,
     int? nowEpochMs,
   });
@@ -167,6 +172,8 @@ final class MethodChannelAndroidReminderBridge
   @override
   Future<AndroidReminderSyncResult> syncEndOfDayReminder({
     required Map<String, Object?>? endOfDayPayload,
+    List<Map<String, Object?>> eodHabitPayloads =
+        const <Map<String, Object?>>[],
     required bool notificationsAllowed,
     int? nowEpochMs,
   }) async {
@@ -174,6 +181,7 @@ final class MethodChannelAndroidReminderBridge
       'syncEndOfDayReminder',
       <String, Object?>{
         'endOfDayReminder': endOfDayPayload,
+        'eodHabits': eodHabitPayloads,
         'notificationsAllowed': notificationsAllowed,
         'nowEpochMs': ?nowEpochMs,
       },
@@ -185,6 +193,8 @@ final class MethodChannelAndroidReminderBridge
   Future<AndroidReminderSyncResult> reconcileAll({
     required List<Map<String, Object?>> habitPayloads,
     Map<String, Object?>? endOfDayPayload,
+    List<Map<String, Object?>> eodHabitPayloads =
+        const <Map<String, Object?>>[],
     required bool notificationsAllowed,
     int? nowEpochMs,
   }) async {
@@ -193,6 +203,7 @@ final class MethodChannelAndroidReminderBridge
       <String, Object?>{
         'habits': habitPayloads,
         'endOfDayReminder': endOfDayPayload,
+        'eodHabits': eodHabitPayloads,
         'notificationsAllowed': notificationsAllowed,
         'nowEpochMs': ?nowEpochMs,
       },
@@ -354,6 +365,10 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
   /// Last synced or reconciled end-of-day reminder payload (`null` when disabled).
   Map<String, Object?>? endOfDayPayload;
 
+  /// Last synced or reconciled active habit state list used by native EoD
+  /// conditional evaluation.
+  List<Map<String, Object?>> eodHabits = <Map<String, Object?>>[];
+
   /// History of `rearmIfPastToday` flags recorded per habit ID.
   final List<({String habitId, bool rearmIfPastToday, String? resolvedDateIso})>
   syncHistory =
@@ -477,6 +492,8 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
   @override
   Future<AndroidReminderSyncResult> syncEndOfDayReminder({
     required Map<String, Object?>? endOfDayPayload,
+    List<Map<String, Object?>> eodHabitPayloads =
+        const <Map<String, Object?>>[],
     required bool notificationsAllowed,
     int? nowEpochMs,
   }) async {
@@ -484,8 +501,16 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
     this.endOfDayPayload = endOfDayPayload == null
         ? null
         : Map<String, Object?>.of(endOfDayPayload);
+    eodHabits = <Map<String, Object?>>[
+      for (final Map<String, Object?> entry in eodHabitPayloads)
+        Map<String, Object?>.of(entry),
+    ];
+    final bool hasScheduledEod =
+        notificationsAllowed &&
+        endOfDayPayload != null &&
+        eodHabitPayloads.isNotEmpty;
     return (
-      scheduledCount: notificationsAllowed && endOfDayPayload != null ? 1 : 0,
+      scheduledCount: hasScheduledEod ? 1 : 0,
       exactAlarmGranted: exactAlarmGranted,
     );
   }
@@ -494,6 +519,8 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
   Future<AndroidReminderSyncResult> reconcileAll({
     required List<Map<String, Object?>> habitPayloads,
     Map<String, Object?>? endOfDayPayload,
+    List<Map<String, Object?>> eodHabitPayloads =
+        const <Map<String, Object?>>[],
     required bool notificationsAllowed,
     int? nowEpochMs,
   }) async {
@@ -506,7 +533,14 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
     this.endOfDayPayload = endOfDayPayload == null
         ? null
         : Map<String, Object?>.of(endOfDayPayload);
-    final int total = habitPayloads.length + (endOfDayPayload != null ? 1 : 0);
+    eodHabits = <Map<String, Object?>>[
+      for (final Map<String, Object?> entry in eodHabitPayloads)
+        Map<String, Object?>.of(entry),
+    ];
+    final int eodSlot = (endOfDayPayload != null && eodHabitPayloads.isNotEmpty)
+        ? 1
+        : 0;
+    final int total = habitPayloads.length + eodSlot;
     return (
       scheduledCount: notificationsAllowed ? total : 0,
       exactAlarmGranted: exactAlarmGranted,

@@ -81,20 +81,34 @@ class HabitReminderAlarmReceiver : BroadcastReceiver() {
         val config = HabitReminderStore.getEndOfDayReminder(context)
         if (config == null) {
             HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
+            HabitReminderNotifier.cancelEndOfDayNotification(context)
             return
         }
         val nowEpochMs = System.currentTimeMillis()
+        val today = HabitReminderScheduleMath.localDateOf(nowEpochMs)
+        val eodHabits = HabitReminderStore.getEodHabits(context)
+        val hasUnresolvedToday = HabitReminderScheduleMath.hasUnresolvedHabitOnDate(
+            eodHabits = eodHabits,
+            date = today,
+        )
         val decision = HabitReminderScheduleMath.evaluateEndOfDayAlarmFire(
             hour = config.hour,
             minute = config.minute,
             nowEpochMs = nowEpochMs,
+            hasUnresolvedToday = hasUnresolvedToday,
+            eodHabits = eodHabits,
         )
         if (decision.shouldNotify) {
             HabitReminderNotifier.showEndOfDayNotification(context)
         }
-        HabitReminderAlarmScheduler.scheduleEndOfDayAlarm(
-            context = context,
-            triggerAtEpochMs = decision.nextTriggerEpochMs,
-        )
+        val nextTriggerEpochMs = decision.nextTriggerEpochMs
+        if (nextTriggerEpochMs != null) {
+            HabitReminderAlarmScheduler.scheduleEndOfDayAlarm(
+                context = context,
+                triggerAtEpochMs = nextTriggerEpochMs,
+            )
+        } else {
+            HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
+        }
     }
 }

@@ -572,6 +572,7 @@ final class HabitFormViewModel extends ChangeNotifier {
   Future<AppException?> _reconcileSavedHabitReminder(Habit savedHabit) async {
     if (savedHabit.reminder == null || savedHabit.isArchived) {
       await _reminderService.cancelHabit(savedHabit.id);
+      await _syncEndOfDayReminderIfEnabled();
       return null;
     }
 
@@ -590,6 +591,7 @@ final class HabitFormViewModel extends ChangeNotifier {
       _permissionStatus = syncOutcome.permissionStatus;
       _exactAlarmStatus = syncOutcome.exactAlarmStatus;
     }
+    await _syncEndOfDayReminderIfEnabled();
     // Only surface SnackBar warning for mobile permission-denied or schedule
     // failures; exact-alarm denied and unsupported platforms never show a
     // noisy save SnackBar.
@@ -599,6 +601,22 @@ final class HabitFormViewModel extends ChangeNotifier {
       return warning;
     }
     return null;
+  }
+
+  Future<void> _syncEndOfDayReminderIfEnabled() async {
+    if (_disposed) {
+      return;
+    }
+    final HabitStoreSnapshot snap = _habitRepository.snapshot.value;
+    final HabitReminder? endOfDayReminder = snap.settings.endOfDayReminder;
+    if (endOfDayReminder == null) {
+      return;
+    }
+    await _reminderService.syncEndOfDayReminder(
+      endOfDayReminder,
+      activeHabits: snap.activeHabits,
+      resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+    );
   }
 
   Set<String> _resolvedTodayHabitIds() {

@@ -198,7 +198,11 @@ final class SettingsViewModel extends ChangeNotifier {
     }
 
     if (!enabled) {
-      await _reminderService.syncEndOfDayReminder(null);
+      await _reminderService.syncEndOfDayReminder(
+        null,
+        activeHabits: snapshot.activeHabits,
+        resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+      );
       return result;
     }
 
@@ -245,7 +249,11 @@ final class SettingsViewModel extends ChangeNotifier {
       return Result<HabitSettings>.ok(latestSettings);
     }
     final NotificationSyncOutcome syncOutcome = await _reminderService
-        .syncEndOfDayReminder(nextReminder);
+        .syncEndOfDayReminder(
+          nextReminder,
+          activeHabits: snapshot.activeHabits,
+          resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+        );
     if (!_disposed) {
       _permissionStatus = syncOutcome.permissionStatus;
       _exactAlarmStatus = syncOutcome.exactAlarmStatus;
@@ -292,7 +300,11 @@ final class SettingsViewModel extends ChangeNotifier {
     }
 
     final NotificationSyncOutcome syncOutcome = await _reminderService
-        .syncEndOfDayReminder(nextReminder);
+        .syncEndOfDayReminder(
+          nextReminder,
+          activeHabits: snapshot.activeHabits,
+          resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+        );
     if (!_disposed) {
       _permissionStatus = syncOutcome.permissionStatus;
       _exactAlarmStatus = syncOutcome.exactAlarmStatus;
@@ -446,6 +458,7 @@ final class SettingsViewModel extends ChangeNotifier {
           isResolvedToday: isResolvedToday,
         );
       }
+      await _syncEndOfDayReminderIfEnabled();
     }
     return result;
   }
@@ -501,10 +514,26 @@ final class SettingsViewModel extends ChangeNotifier {
     };
   }
 
+  Future<void> _syncEndOfDayReminderIfEnabled() async {
+    if (_disposed) {
+      return;
+    }
+    final HabitReminder? endOfDayReminder = snapshot.settings.endOfDayReminder;
+    if (endOfDayReminder == null) {
+      return;
+    }
+    await _reminderService.syncEndOfDayReminder(
+      endOfDayReminder,
+      activeHabits: snapshot.activeHabits,
+      resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+    );
+  }
+
   Future<Result<void>> _performDeleteHabit(String habitId) async {
     final Result<void> result = await _habitRepository.deleteHabit(habitId);
     if (result is Ok<void>) {
       await _reminderService.cancelHabit(habitId);
+      await _syncEndOfDayReminderIfEnabled();
     }
     return result;
   }

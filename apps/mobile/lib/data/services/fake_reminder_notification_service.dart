@@ -1,5 +1,7 @@
 import '../../domain/errors/domain_error.dart';
+import '../../domain/logic/reminder_schedule_engine.dart';
 import '../../domain/models/habit.dart';
+import '../../domain/models/local_date.dart';
 import '../../utils/result.dart';
 import 'reminder_notification_service.dart';
 
@@ -64,7 +66,9 @@ final class FakeReminderNotificationService
     this.timezoneIdentifier = 'America/New_York',
     this.shouldFailSchedule = false,
     List<PendingNativeReminderAction>? initialPendingNativeActions,
-  }) : exactAlarmStatus =
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now,
+       exactAlarmStatus =
            exactAlarmStatus ??
            (permissionStatus == NotificationPermissionStatus.unsupported
                ? ExactAlarmPermissionStatus.notApplicable
@@ -105,11 +109,13 @@ final class FakeReminderNotificationService
   /// Number of times [reconcileAll] was invoked.
   int reconcileCallCount = 0;
 
+  final DateTime Function() _clock;
   final Map<int, ScheduledTriggerRecord> _scheduledTriggers =
       <int, ScheduledTriggerRecord>{};
   final List<int> _cancelledIds = <int>[];
   final List<FakeReminderSyncCall> _syncCalls = <FakeReminderSyncCall>[];
   final List<HabitReminder?> _syncEndOfDayCalls = <HabitReminder?>[];
+  final List<bool> _syncEndOfDayEligibleCalls = <bool>[];
   final List<Set<String>> _reconcileResolvedSets = <Set<String>>[];
   final Set<String> _resolvedTodayHabitIds = <String>{};
   final List<String> _snoozedHabitIds = <String>[];
@@ -130,6 +136,11 @@ final class FakeReminderNotificationService
   /// Ordered history of arguments passed to [syncEndOfDayReminder].
   List<HabitReminder?> get syncEndOfDayCalls =>
       List<HabitReminder?>.unmodifiable(_syncEndOfDayCalls);
+
+  /// Ordered history of whether each [syncEndOfDayReminder] invocation was
+  /// eligible to fire today (at least one unresolved scheduled habit).
+  List<bool> get syncEndOfDayEligibleCalls =>
+      List<bool>.unmodifiable(_syncEndOfDayEligibleCalls);
 
   /// Unmodifiable map of active scheduled notification records by ID.
   Map<int, ScheduledTriggerRecord> get scheduledTriggers =>
@@ -347,9 +358,19 @@ final class FakeReminderNotificationService
 
   @override
   Future<NotificationSyncOutcome> syncEndOfDayReminder(
-    HabitReminder? reminder,
-  ) async {
+    HabitReminder? reminder, {
+    List<Habit> activeHabits = const <Habit>[],
+    Set<String> resolvedTodayHabitIds = const <String>{},
+  }) async {
+    final bool hasUnresolvedToday =
+        reminder != null &&
+        ReminderScheduleEngine.hasUnresolvedHabitsOnDate(
+          habits: activeHabits,
+          date: LocalDate.today(_clock),
+          resolvedDateHabitIds: resolvedTodayHabitIds,
+        );
     _syncEndOfDayCalls.add(reminder);
+    _syncEndOfDayEligibleCalls.add(hasUnresolvedToday);
     _scheduledTriggers.remove(kEndOfDayNotificationId);
     _cancelledIds.add(kEndOfDayNotificationId);
 
@@ -401,10 +422,12 @@ final class FakeReminderNotificationService
     }
 
     _endOfDayReminder = reminder;
-    _recordEndOfDayTrigger(reminder);
+    if (hasUnresolvedToday) {
+      _recordEndOfDayTrigger(reminder);
+    }
     return NotificationSyncOutcome(
       permissionStatus: NotificationPermissionStatus.granted,
-      scheduledTriggerCount: 1,
+      scheduledTriggerCount: hasUnresolvedToday ? 1 : 0,
       exactAlarmStatus: exactAlarmStatus,
     );
   }
@@ -440,10 +463,17 @@ final class FakeReminderNotificationService
       );
     }
 
+    final bool hasUnresolvedToday =
+        endOfDayReminder != null &&
+        ReminderScheduleEngine.hasUnresolvedHabitsOnDate(
+          habits: habits,
+          date: LocalDate.today(_clock),
+          resolvedDateHabitIds: resolvedTodayHabitIds,
+        );
     final Set<int> expectedIds = <int>{
       for (final Habit h in reminderHabits)
         ...expectedNotificationIdsForHabit(h),
-      if (endOfDayReminder != null) kEndOfDayNotificationId,
+      if (hasUnresolvedToday) kEndOfDayNotificationId,
     };
     final List<int> staleIds = <int>[
       for (final int existingId in _scheduledTriggers.keys)
@@ -493,14 +523,12 @@ final class FakeReminderNotificationService
       total += _recordHabitTriggers(habit, habit.reminder!);
     }
 
-    if (endOfDayReminder != null) {
-      _scheduledTriggers.remove(kEndOfDayNotificationId);
-      _cancelledIds.add(kEndOfDayNotificationId);
-      _endOfDayReminder = endOfDayReminder;
+    _scheduledTriggers.remove(kEndOfDayNotificationId);
+    _cancelledIds.add(kEndOfDayNotificationId);
+    _endOfDayReminder = endOfDayReminder;
+    if (endOfDayReminder != null && hasUnresolvedToday) {
       _recordEndOfDayTrigger(endOfDayReminder);
       total += 1;
-    } else {
-      _endOfDayReminder = null;
     }
 
     return NotificationSyncOutcome(

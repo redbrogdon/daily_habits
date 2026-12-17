@@ -3,6 +3,7 @@ import 'package:daily_habits/data/repositories/fake_habit_repository.dart';
 import 'package:daily_habits/data/services/fake_reminder_notification_service.dart';
 import 'package:daily_habits/data/services/reminder_notification_service.dart';
 import 'package:daily_habits/domain/models/habit.dart';
+import 'package:daily_habits/domain/models/habit_settings.dart';
 import 'package:daily_habits/domain/models/habit_today_status.dart';
 import 'package:daily_habits/domain/models/local_date.dart';
 import 'package:daily_habits/ui/settings/view_models/settings_view_model.dart';
@@ -153,5 +154,94 @@ void main() {
         check(settingsVm.remindersSupported).isFalse;
       },
     );
+
+    test('cancels EoD when all scheduled-today habits (including reminder == null) '
+        'are completed or skipped and re-arms on uncheck, unskip, or undo', () async {
+      final Habit withReminder = _reminderHabit(id: 'h_rem');
+      final Habit withoutReminder = _reminderHabit(
+        id: 'h_no_rem',
+        reminder: null,
+      );
+      final Habit wednesdayOnly = Habit(
+        id: 'h_wed',
+        title: 'Wednesday swim',
+        note: '',
+        schedule: HabitSchedule.specificWeekdays(const <int>[
+          DateTime.wednesday,
+        ]),
+        reminder: null,
+        sortOrder: 2,
+        isArchived: false,
+        createdAt: DateTime.utc(2026, 6, 1, 8, 0),
+        updatedAt: DateTime.utc(2026, 6, 1, 8, 0),
+        archivedAt: null,
+      );
+      final FakeHabitRepository repo = FakeHabitRepository(
+        initialHabits: <Habit>[withReminder, withoutReminder, wednesdayOnly],
+        initialSettings: const HabitSettings(
+          endOfDayReminder: HabitReminder(hour: 20, minute: 0),
+        ),
+        clock: _mondayClock,
+      );
+      final FakeReminderNotificationService reminders =
+          FakeReminderNotificationService(clock: _mondayClock);
+      final TodayViewModel vm = TodayViewModel(
+        habitRepository: repo,
+        reminderService: reminders,
+        clock: _mondayClock,
+      );
+      addTearDown(() {
+        vm.dispose();
+        repo.dispose();
+      });
+
+      // Completing h_rem leaves h_no_rem pending -> EoD stays armed.
+      await vm.toggleHabitToday('h_rem');
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isTrue;
+
+      // Completing the reminder == null habit resolves all scheduled today ->
+      // EoD is cancelled even though wednesdayOnly is pending (not scheduled).
+      await vm.toggleHabitToday('h_no_rem');
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isFalse;
+      check(reminders.syncCalls.length).equals(1);
+
+      // Unchecking the reminder == null habit re-arms EoD.
+      await vm.toggleHabitToday('h_no_rem');
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isTrue;
+
+      // Skipping the reminder == null habit cancels EoD again.
+      await vm.toggleSkipToday('h_no_rem');
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isFalse;
+
+      // Unskipping via toggleSkipToday re-arms EoD.
+      await vm.toggleSkipToday('h_no_rem');
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isTrue;
+
+      // Skipping then undoing via restoreHabitStatusOnDate cancels then re-arms EoD.
+      await vm.toggleSkipToday('h_no_rem');
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isFalse;
+      await vm.restoreHabitStatusOnDate(
+        habitId: 'h_no_rem',
+        date: _monday,
+        previousStatus: HabitTodayStatus.pending,
+      );
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isTrue;
+
+      // Past-date completion on Sunday leaves EoD sync untouched.
+      final int eodCallsBeforePastEdit = reminders.syncEndOfDayCalls.length;
+      await vm.setHabitOnDate(
+        habitId: 'h_no_rem',
+        date: _sunday,
+        isCompleted: true,
+      );
+      check(reminders.syncEndOfDayCalls.length).equals(eodCallsBeforePastEdit);
+    });
   });
 }

@@ -546,6 +546,7 @@ Future<Result<bool>> enqueueBackgroundNotificationAction({
   DateTime Function()? clock,
   void Function(String habitId)? onCompleted,
   Future<void> Function(Habit habit, String actionId)? onSyncIosReminder,
+  Future<void> Function(HabitStoreSnapshot snapshot)? onSyncIosEndOfDay,
 }) {
   if (response.notificationResponseType !=
           NotificationResponseType.selectedNotificationAction ||
@@ -584,7 +585,8 @@ Future<Result<bool>> enqueueBackgroundNotificationAction({
         onActionApplied: onCompleted,
       );
       if (result case Ok<bool>(value: true)) {
-        final Habit? habit = repository.snapshot.value.habitById(payload);
+        final HabitStoreSnapshot snap = repository.snapshot.value;
+        final Habit? habit = snap.habitById(payload);
         if (habit != null &&
             habit.reminder != null &&
             onSyncIosReminder != null) {
@@ -592,6 +594,14 @@ Future<Result<bool>> enqueueBackgroundNotificationAction({
             await onSyncIosReminder(habit, actionId);
           } on Object {
             // Isolate notification reschedule failures from repository write.
+          }
+        }
+        if (snap.settings.endOfDayReminder != null &&
+            onSyncIosEndOfDay != null) {
+          try {
+            await onSyncIosEndOfDay(snap);
+          } on Object {
+            // Isolate EoD reschedule failures from repository write.
           }
         }
       }
@@ -632,19 +642,35 @@ Future<void> handleBackgroundNotificationResponse(
   try {
     WidgetsFlutterBinding.ensureInitialized();
     ensureBackgroundPluginsInitialized();
+    final FlutterLocalNotificationService service =
+        FlutterLocalNotificationService();
     await enqueueBackgroundNotificationAction(
       response: response,
       repositoryFactory: () =>
           LocalHabitRepository(storage: SharedPreferencesLocalStorageService()),
       onCompleted: notifyForegroundHabitCompleted,
       onSyncIosReminder: (Habit habit, String actionId) async {
-        final FlutterLocalNotificationService service =
-            FlutterLocalNotificationService();
         if (actionId == kNotificationActionSnooze) {
           await service.snoozeHabit(habit);
         } else {
           await service.syncHabit(habit, isResolvedToday: true);
         }
+      },
+      onSyncIosEndOfDay: (HabitStoreSnapshot snap) async {
+        final HabitReminder? eod = snap.settings.endOfDayReminder;
+        if (eod == null) {
+          return;
+        }
+        final LocalDate today = LocalDate.today();
+        final Set<String> resolvedIds = <String>{
+          for (final Habit h in snap.activeHabits)
+            if (snap.statusOn(h.id, today) != HabitTodayStatus.pending) h.id,
+        };
+        await service.syncEndOfDayReminder(
+          eod,
+          activeHabits: snap.activeHabits,
+          resolvedTodayHabitIds: resolvedIds,
+        );
       },
     );
   } on Object {
@@ -979,8 +1005,10 @@ final class FlutterLocalNotificationService
 
   @override
   Future<NotificationSyncOutcome> syncEndOfDayReminder(
-    HabitReminder? reminder,
-  ) async {
+    HabitReminder? reminder, {
+    List<Habit> activeHabits = const <Habit>[],
+    Set<String> resolvedTodayHabitIds = const <String>{},
+  }) async {
     if (!_isSupportedMobilePlatform) {
       return NotificationSyncOutcome(
         permissionStatus: NotificationPermissionStatus.unsupported,
@@ -995,9 +1023,17 @@ final class FlutterLocalNotificationService
     }
 
     if (_isAndroid) {
-      return _syncEndOfDayAndroid(reminder);
+      return _syncEndOfDayAndroid(
+        reminder,
+        activeHabits: activeHabits,
+        resolvedTodayHabitIds: resolvedTodayHabitIds,
+      );
     }
-    return _syncEndOfDayIos(reminder);
+    return _syncEndOfDayIos(
+      reminder,
+      activeHabits: activeHabits,
+      resolvedTodayHabitIds: resolvedTodayHabitIds,
+    );
   }
 
   @override
@@ -1273,12 +1309,15 @@ final class FlutterLocalNotificationService
   }
 
   Future<NotificationSyncOutcome> _syncEndOfDayAndroid(
-    HabitReminder? reminder,
-  ) async {
+    HabitReminder? reminder, {
+    required List<Habit> activeHabits,
+    required Set<String> resolvedTodayHabitIds,
+  }) async {
     final NotificationPermissionStatus status = await getPermissionStatus();
     final bool notificationsAllowed =
         status == NotificationPermissionStatus.granted;
     final DateTime now = _clock();
+    final String todayIso = LocalDate.fromDateTime(now.toLocal()).toIsoDate();
 
     try {
       if (!_initialized) {
@@ -1296,6 +1335,11 @@ final class FlutterLocalNotificationService
             endOfDayPayload: reminder != null
                 ? _toAndroidEndOfDayPayload(reminder)
                 : null,
+            eodHabitPayloads: _toAndroidEodHabitPayloads(
+              activeHabits,
+              resolvedTodayHabitIds: resolvedTodayHabitIds,
+              todayIso: todayIso,
+            ),
             notificationsAllowed: notificationsAllowed,
             nowEpochMs: now.millisecondsSinceEpoch,
           );
@@ -1378,6 +1422,11 @@ final class FlutterLocalNotificationService
         endOfDayPayload: endOfDayReminder != null
             ? _toAndroidEndOfDayPayload(endOfDayReminder)
             : null,
+        eodHabitPayloads: _toAndroidEodHabitPayloads(
+          habits,
+          resolvedTodayHabitIds: resolvedTodayHabitIds,
+          todayIso: todayIso,
+        ),
         notificationsAllowed: notificationsAllowed,
         nowEpochMs: now.millisecondsSinceEpoch,
       );
@@ -1529,8 +1578,10 @@ final class FlutterLocalNotificationService
   }
 
   Future<NotificationSyncOutcome> _syncEndOfDayIos(
-    HabitReminder? reminder,
-  ) async {
+    HabitReminder? reminder, {
+    required List<Habit> activeHabits,
+    required Set<String> resolvedTodayHabitIds,
+  }) async {
     try {
       await _plugin.cancel(id: kEndOfDayNotificationId);
       final NotificationPermissionStatus status = await getPermissionStatus();
@@ -1553,6 +1604,26 @@ final class FlutterLocalNotificationService
       }
 
       await _ensureIosReady();
+      final tz.Location location = tz.local;
+      final tz.TZDateTime now = tz.TZDateTime.from(_clock(), location);
+      final ({int triggerAtEpochMs, bool repeatsDaily})? trigger =
+          ReminderScheduleEngine.computeIosEndOfDayTrigger(
+            hour: reminder.hour,
+            minute: reminder.minute,
+            nowEpochMs: now.millisecondsSinceEpoch,
+            activeHabits: activeHabits,
+            resolvedTodayHabitIds: resolvedTodayHabitIds,
+            wallClockEpochMs: _tzWallClockBuilder(location),
+            localDateOf: (int ms) => _tzLocalDateOf(location, ms),
+          );
+      if (trigger == null) {
+        return const NotificationSyncOutcome(
+          permissionStatus: NotificationPermissionStatus.granted,
+          scheduledTriggerCount: 0,
+          exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
+        );
+      }
+
       final List<PendingNotificationRequest> existing = await _plugin
           .pendingNotificationRequests();
       if (existing.length >= kIosMaxPendingNotifications) {
@@ -1563,9 +1634,7 @@ final class FlutterLocalNotificationService
         );
       }
 
-      final tz.Location location = tz.local;
-      final tz.TZDateTime now = tz.TZDateTime.from(_clock(), location);
-      await _scheduleIosEndOfDayTrigger(reminder, location: location, now: now);
+      await _scheduleIosEndOfDayTrigger(trigger: trigger, location: location);
       return const NotificationSyncOutcome(
         permissionStatus: NotificationPermissionStatus.granted,
         scheduledTriggerCount: 1,
@@ -1641,7 +1710,19 @@ final class FlutterLocalNotificationService
         );
       }
 
-      final int reservedEndOfDaySlots = endOfDayReminder != null ? 1 : 0;
+      final ({int triggerAtEpochMs, bool repeatsDaily})? eodTrigger =
+          endOfDayReminder != null
+          ? ReminderScheduleEngine.computeIosEndOfDayTrigger(
+              hour: endOfDayReminder.hour,
+              minute: endOfDayReminder.minute,
+              nowEpochMs: nowEpochMs,
+              activeHabits: habits,
+              resolvedTodayHabitIds: resolvedTodayHabitIds,
+              wallClockEpochMs: _tzWallClockBuilder(location),
+              localDateOf: (int ms) => _tzLocalDateOf(location, ms),
+            )
+          : null;
+      final int reservedEndOfDaySlots = eodTrigger != null ? 1 : 0;
       final int habitMaxSlots =
           (kIosMaxPendingNotifications - reservedEndOfDaySlots).clamp(
             0,
@@ -1667,30 +1748,16 @@ final class FlutterLocalNotificationService
             rules: rules,
             nowEpochMs: nowEpochMs,
             maxSlots: habitMaxSlots,
-            wallClockEpochMs:
-                ({
-                  required LocalDate date,
-                  required int hour,
-                  required int minute,
-                }) => tz.TZDateTime(
-                  location,
-                  date.year,
-                  date.month,
-                  date.day,
-                  hour,
-                  minute,
-                ).millisecondsSinceEpoch,
+            wallClockEpochMs: _tzWallClockBuilder(location),
             localDateOf: (int ms) => _tzLocalDateOf(location, ms),
           );
       await _scheduleIosTriggers(plan, location: location);
 
       int scheduledCount = plan.length;
-      if (endOfDayReminder != null &&
-          scheduledCount < kIosMaxPendingNotifications) {
+      if (eodTrigger != null && scheduledCount < kIosMaxPendingNotifications) {
         await _scheduleIosEndOfDayTrigger(
-          endOfDayReminder,
+          trigger: eodTrigger,
           location: location,
-          now: now,
         );
         scheduledCount += 1;
       }
@@ -1793,17 +1860,15 @@ final class FlutterLocalNotificationService
     }
   }
 
-  Future<void> _scheduleIosEndOfDayTrigger(
-    HabitReminder reminder, {
+  Future<void> _scheduleIosEndOfDayTrigger({
+    required ({int triggerAtEpochMs, bool repeatsDaily}) trigger,
     required tz.Location location,
-    required tz.TZDateTime now,
   }) async {
-    final tz.TZDateTime scheduledDate = computeNextDailyTrigger(
-      location: location,
-      now: now,
-      hour: reminder.hour,
-      minute: reminder.minute,
-    );
+    final tz.TZDateTime scheduledDate =
+        tz.TZDateTime.fromMillisecondsSinceEpoch(
+          location,
+          trigger.triggerAtEpochMs,
+        );
     await _plugin.zonedSchedule(
       id: kEndOfDayNotificationId,
       title: kEndOfDayReminderTitle,
@@ -1811,7 +1876,9 @@ final class FlutterLocalNotificationService
       scheduledDate: scheduledDate,
       notificationDetails: buildEndOfDayNotificationDetails(),
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      matchDateTimeComponents: DateTimeComponents.time,
+      matchDateTimeComponents: trigger.repeatsDaily
+          ? DateTimeComponents.time
+          : null,
       payload: kEndOfDayReminderPayload,
     );
   }
@@ -1834,6 +1901,26 @@ final class FlutterLocalNotificationService
     };
   }
 
+  List<Map<String, Object?>> _toAndroidEodHabitPayloads(
+    List<Habit> habits, {
+    required Set<String> resolvedTodayHabitIds,
+    required String todayIso,
+  }) {
+    return <Map<String, Object?>>[
+      for (final Habit habit in habits)
+        if (!habit.isArchived)
+          <String, Object?>{
+            'id': habit.id,
+            'weekdays': habit.schedule.frequency == HabitFrequency.daily
+                ? const <int>[]
+                : habit.schedule.sortedWeekdays,
+            'resolvedDateIso': resolvedTodayHabitIds.contains(habit.id)
+                ? todayIso
+                : null,
+          },
+    ];
+  }
+
   Map<String, Object?> _toAndroidEndOfDayPayload(HabitReminder reminder) {
     return <String, Object?>{
       'hour': reminder.hour,
@@ -1841,6 +1928,21 @@ final class FlutterLocalNotificationService
       'title': kEndOfDayReminderTitle,
       'body': kEndOfDayReminderBody,
     };
+  }
+
+  LocalWallClockEpochMsBuilder _tzWallClockBuilder(tz.Location location) {
+    return ({
+      required LocalDate date,
+      required int hour,
+      required int minute,
+    }) => tz.TZDateTime(
+      location,
+      date.year,
+      date.month,
+      date.day,
+      hour,
+      minute,
+    ).millisecondsSinceEpoch;
   }
 
   LocalDate _tzLocalDateOf(tz.Location location, int epochMs) {
