@@ -1,4 +1,5 @@
 import '../../utils/json_validation.dart';
+import 'habit.dart';
 
 const Object _settingsSentinel = Object();
 
@@ -10,6 +11,7 @@ const Set<String> _habitSettingsAllowedKeys = <String>{
   'notificationsPermissionPrompted',
   'themeMode',
   'themePresetId',
+  'endOfDayReminder',
 };
 
 /// User-selectable brightness mode persisted in [HabitSettings].
@@ -55,6 +57,9 @@ final class const HabitSettings({
 
   /// Identifier of the selected design system theme preset.
   final String themePresetId = kDefaultThemePresetId,
+
+  /// Optional daily end-of-day reminder time (`null` when disabled).
+  final HabitReminder? endOfDayReminder,
 }) {
   /// Creates a [HabitSettings] instance.
   this;
@@ -63,11 +68,15 @@ final class const HabitSettings({
   const HabitSettings.defaults() : this();
 
   /// Returns a copy of these settings with selectively replaced fields.
+  ///
+  /// Passing `lastKnownTimezone: null` or `endOfDayReminder: null` explicitly
+  /// clears the corresponding field; omitting them preserves the current value.
   HabitSettings copyWith({
     Object? lastKnownTimezone = _settingsSentinel,
     bool? notificationsPermissionPrompted,
     AppThemeMode? themeMode,
     String? themePresetId,
+    Object? endOfDayReminder = _settingsSentinel,
   }) {
     return HabitSettings(
       lastKnownTimezone: identical(lastKnownTimezone, _settingsSentinel)
@@ -78,6 +87,9 @@ final class const HabitSettings({
           this.notificationsPermissionPrompted,
       themeMode: themeMode ?? this.themeMode,
       themePresetId: themePresetId ?? this.themePresetId,
+      endOfDayReminder: identical(endOfDayReminder, _settingsSentinel)
+          ? this.endOfDayReminder
+          : endOfDayReminder as HabitReminder?,
     );
   }
 
@@ -87,11 +99,13 @@ final class const HabitSettings({
     'notificationsPermissionPrompted': notificationsPermissionPrompted,
     'themeMode': themeMode.storageKey,
     'themePresetId': themePresetId,
+    'endOfDayReminder': endOfDayReminder?.toJson(),
   };
 
   /// Strictly decodes [HabitSettings] from [json], rejecting extra/prototype
   /// keys, wrong types, control characters, or out-of-bounds strings while
-  /// defaulting omitted appearance fields for pre-existing v1 records.
+  /// defaulting omitted appearance and end-of-day reminder fields for
+  /// pre-existing v1 records.
   factory HabitSettings.fromJson(Map<String, Object?> json) {
     assertAllowedJsonKeys(
       json,
@@ -145,11 +159,25 @@ final class const HabitSettings({
       themePresetId = rawPresetId;
     }
 
+    HabitReminder? endOfDayReminder;
+    if (json.containsKey('endOfDayReminder')) {
+      final Object? rawEndOfDay = json['endOfDayReminder'];
+      if (rawEndOfDay != null) {
+        if (rawEndOfDay is! Map<String, Object?>) {
+          throw const FormatException(
+            'endOfDayReminder must be a JSON object or null.',
+          );
+        }
+        endOfDayReminder = HabitReminder.fromJson(rawEndOfDay);
+      }
+    }
+
     return HabitSettings(
       lastKnownTimezone: timezone,
       notificationsPermissionPrompted: rawPrompted,
       themeMode: themeMode,
       themePresetId: themePresetId,
+      endOfDayReminder: endOfDayReminder,
     );
   }
 
@@ -161,7 +189,8 @@ final class const HabitSettings({
           notificationsPermissionPrompted ==
               other.notificationsPermissionPrompted &&
           themeMode == other.themeMode &&
-          themePresetId == other.themePresetId);
+          themePresetId == other.themePresetId &&
+          endOfDayReminder == other.endOfDayReminder);
 
   @override
   int get hashCode => Object.hash(
@@ -169,5 +198,6 @@ final class const HabitSettings({
     notificationsPermissionPrompted,
     themeMode,
     themePresetId,
+    endOfDayReminder,
   );
 }

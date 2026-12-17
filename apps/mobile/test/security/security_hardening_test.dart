@@ -1031,5 +1031,136 @@ void main() {
             .deepEquals(<String>['bad_id_1', 'bad_action_2', 'unsched_skip_3']);
       },
     );
+
+    test(
+      'strictly validates HabitSettings.endOfDayReminder JSON and rejects '
+      'kEndOfDayReminderPayload across habit ID and action pipelines',
+      () async {
+        // 1. Valid null / omitted / valid object decode cleanly.
+        final HabitSettings omitted = HabitSettings.fromJson(
+          const <String, Object?>{
+            'notificationsPermissionPrompted': false,
+            'lastKnownTimezone': 'UTC',
+          },
+        );
+        check(omitted.endOfDayReminder).isNull;
+
+        final HabitSettings explicitNull = HabitSettings.fromJson(
+          const <String, Object?>{
+            'notificationsPermissionPrompted': false,
+            'lastKnownTimezone': 'UTC',
+            'endOfDayReminder': null,
+          },
+        );
+        check(explicitNull.endOfDayReminder).isNull;
+
+        final HabitSettings validEod = HabitSettings.fromJson(
+          const <String, Object?>{
+            'notificationsPermissionPrompted': false,
+            'lastKnownTimezone': 'UTC',
+            'endOfDayReminder': <String, Object?>{'hour': 20, 'minute': 15},
+          },
+        );
+        check(validEod.endOfDayReminder)
+            .equals(const HabitReminder(hour: 20, minute: 15));
+
+        // 2. Reject non-map endOfDayReminder values.
+        for (final Object badValue in <Object>[
+          '20:00',
+          2000,
+          true,
+          <Object?>[20, 0],
+        ]) {
+          check(
+            () => HabitSettings.fromJson(<String, Object?>{
+              'notificationsPermissionPrompted': false,
+              'lastKnownTimezone': 'UTC',
+              'endOfDayReminder': badValue,
+            }),
+          ).throws<FormatException>();
+        }
+
+        // 3. Reject extra / prototype-pollution keys and out-of-range fields.
+        for (final String badKey in const <String>[
+          '__proto__',
+          'constructor',
+          'prototype',
+          'extraKey',
+        ]) {
+          check(
+            () => HabitSettings.fromJson(<String, Object?>{
+              'notificationsPermissionPrompted': false,
+              'lastKnownTimezone': 'UTC',
+              'endOfDayReminder': <String, Object?>{
+                'hour': 20,
+                'minute': 0,
+                badKey: 1,
+              },
+            }),
+          ).throws<FormatException>();
+        }
+
+        for (final Map<String, Object?> badReminder in <Map<String, Object?>>[
+          const <String, Object?>{'hour': -1, 'minute': 0},
+          const <String, Object?>{'hour': 24, 'minute': 0},
+          const <String, Object?>{'hour': 20, 'minute': -1},
+          const <String, Object?>{'hour': 20, 'minute': 60},
+          const <String, Object?>{'hour': '20', 'minute': 0},
+          const <String, Object?>{'hour': 20, 'minute': '0'},
+          const <String, Object?>{'hour': 20},
+        ]) {
+          check(
+            () => HabitSettings.fromJson(<String, Object?>{
+              'notificationsPermissionPrompted': false,
+              'lastKnownTimezone': 'UTC',
+              'endOfDayReminder': badReminder,
+            }),
+          ).throws<FormatException>();
+        }
+
+        // 4. kEndOfDayReminderPayload is rejected as a habitId and ignored by
+        // action/background-action pipelines.
+        check(HabitValidator.isValidHabitId(kEndOfDayReminderPayload)).isFalse;
+
+        final DateTime now = _fixedClock();
+        final FakeLocalStorageService storage = FakeLocalStorageService(
+          clock: () => now,
+        );
+        final LocalHabitRepository repo = LocalHabitRepository(
+          storage: storage,
+          clock: () => now,
+        );
+        addTearDown(repo.dispose);
+        await repo.load();
+
+        final Result<bool> directAction = await applyHabitNotificationAction(
+          payload: kEndOfDayReminderPayload,
+          actionId: kNotificationActionMarkDone,
+          responseType: NotificationResponseType.selectedNotificationAction,
+          repository: repo,
+          clock: () => now,
+        );
+        check(directAction)
+            .isA<Ok<bool>>()
+            .has('value', (Ok<bool> r) => r.value)
+            .isFalse;
+
+        final Result<bool> bgAction = await enqueueBackgroundNotificationAction(
+          response: const NotificationResponse(
+            notificationResponseType:
+                NotificationResponseType.selectedNotificationAction,
+            actionId: kNotificationActionMarkDone,
+            payload: kEndOfDayReminderPayload,
+          ),
+          repositoryFactory: () =>
+              LocalHabitRepository(storage: storage, clock: () => now),
+          clock: () => now,
+        );
+        check(bgAction)
+            .isA<Ok<bool>>()
+            .has('value', (Ok<bool> r) => r.value)
+            .isFalse;
+      },
+    );
   });
 }

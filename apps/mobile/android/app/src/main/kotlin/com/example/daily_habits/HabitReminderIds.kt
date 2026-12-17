@@ -41,6 +41,32 @@ object HabitReminderIds {
     /** Wire trigger kind for a 30-minute post-snooze reminder. */
     const val TRIGGER_KIND_POST_SNOOZE = "post_snooze"
 
+    /**
+     * Reserved OS notification ID for the single daily end-of-day reminder.
+     * Strictly `< 8` so it is disjoint from every habit `baseId(habitId)` (`>= 8`).
+     */
+    const val END_OF_DAY_NOTIFICATION_ID = 1
+
+    /** Reserved `AlarmManager` PendingIntent request code for the end-of-day reminder (`< 8`). */
+    const val END_OF_DAY_ALARM_REQUEST_CODE = 1
+
+    /** Reserved content tap PendingIntent request code for the end-of-day reminder (`< 8`). */
+    const val END_OF_DAY_CONTENT_TAP_REQUEST_CODE = 2
+
+    /** Explicit broadcast action for firing the single daily end-of-day reminder alarm. */
+    const val ACTION_FIRE_END_OF_DAY_REMINDER =
+        "com.example.daily_habits.action.FIRE_END_OF_DAY_REMINDER"
+
+    /** Intent extra marking a launch/tap from the daily end-of-day reminder notification. */
+    const val EXTRA_END_OF_DAY_REMINDER = "extra_end_of_day_reminder"
+
+    /** Notification title rendered for the daily end-of-day reminder. */
+    const val END_OF_DAY_NOTIFICATION_TITLE = "Wrap up your day"
+
+    /** Notification body rendered for the daily end-of-day reminder. */
+    const val END_OF_DAY_NOTIFICATION_BODY =
+        "Make sure you finish recording your habits for the day."
+
     private val HABIT_ID_REGEX = Regex("^[a-zA-Z0-9_-]{1,64}$")
 
     /**

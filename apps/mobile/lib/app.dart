@@ -164,6 +164,7 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
 
     await _reminderService.initialize(
       onNotificationTap: _handleNotificationTap,
+      onEndOfDayReminderTap: _handleEndOfDayReminderTap,
       onMarkHabitDone: _handleNotificationMarkDone,
       onSkipHabitToday: _handleNotificationSkipToday,
       onSnoozeHabit: _handleNotificationSnooze,
@@ -385,6 +386,7 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
       await _reminderService.reconcileAll(
         snap.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(snap),
+        endOfDayReminder: snap.settings.endOfDayReminder,
       );
       if (!mounted) {
         return;
@@ -485,6 +487,7 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
       await _reminderService.reconcileAll(
         freshSnap.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(freshSnap),
+        endOfDayReminder: freshSnap.settings.endOfDayReminder,
       );
       if (!mounted) {
         return;
@@ -660,6 +663,13 @@ final class _DailyHabitsAppState extends State<DailyHabitsApp>
     } else {
       _router.go(Routes.home);
     }
+  }
+
+  void _handleEndOfDayReminderTap() {
+    if (!mounted) {
+      return;
+    }
+    _router.go(Routes.home);
   }
 
   @override

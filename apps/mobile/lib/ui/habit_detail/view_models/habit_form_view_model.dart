@@ -364,9 +364,11 @@ final class HabitFormViewModel extends ChangeNotifier {
     if (_habitRepository.snapshot.value.health is StorageHealthReady &&
         nextPermission == NotificationPermissionStatus.granted &&
         (permissionBecameGranted || exactBecameGranted)) {
+      final HabitStoreSnapshot snap = _habitRepository.snapshot.value;
       await _reminderService.reconcileAll(
-        _habitRepository.snapshot.value.activeHabits,
+        snap.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+        endOfDayReminder: snap.settings.endOfDayReminder,
       );
     }
     if (!_disposed) {
@@ -394,9 +396,11 @@ final class HabitFormViewModel extends ChangeNotifier {
     if (status == NotificationPermissionStatus.granted) {
       _permissionBannerDismissed = false;
       if (_habitRepository.snapshot.value.health is StorageHealthReady) {
+        final HabitStoreSnapshot snap = _habitRepository.snapshot.value;
         await _reminderService.reconcileAll(
-          _habitRepository.snapshot.value.activeHabits,
+          snap.activeHabits,
           resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+          endOfDayReminder: snap.settings.endOfDayReminder,
         );
       }
     }

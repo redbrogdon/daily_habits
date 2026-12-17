@@ -13,6 +13,7 @@ final class UnsupportedReminderNotificationService
   @override
   Future<Result<void>> initialize({
     void Function(String habitId)? onNotificationTap,
+    void Function()? onEndOfDayReminderTap,
     void Function(String habitId)? onMarkHabitDone,
     void Function(String habitId)? onSkipHabitToday,
     void Function(String habitId)? onSnoozeHabit,
@@ -65,13 +66,30 @@ final class UnsupportedReminderNotificationService
   }
 
   @override
+  Future<NotificationSyncOutcome> syncEndOfDayReminder(
+    HabitReminder? reminder,
+  ) async {
+    return NotificationSyncOutcome(
+      permissionStatus: NotificationPermissionStatus.unsupported,
+      scheduledTriggerCount: 0,
+      exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
+      warning: reminder != null
+          ? AppException.fromCode(
+              DomainErrorCode.notificationUnsupportedPlatform,
+            )
+          : null,
+    );
+  }
+
+  @override
   Future<NotificationSyncOutcome> reconcileAll(
     List<Habit> habits, {
     Set<String> resolvedTodayHabitIds = const <String>{},
+    HabitReminder? endOfDayReminder,
   }) async {
-    final bool anyEnabled = habits.any(
-      (Habit h) => !h.isArchived && h.reminder != null,
-    );
+    final bool anyEnabled =
+        endOfDayReminder != null ||
+        habits.any((Habit h) => !h.isArchived && h.reminder != null);
     return NotificationSyncOutcome(
       permissionStatus: NotificationPermissionStatus.unsupported,
       scheduledTriggerCount: 0,

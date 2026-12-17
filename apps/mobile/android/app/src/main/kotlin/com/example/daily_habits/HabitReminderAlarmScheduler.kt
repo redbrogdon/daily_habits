@@ -97,9 +97,70 @@ object HabitReminderAlarmScheduler {
     }
 
     /**
+     * Schedules the single daily end-of-day reminder alarm at [triggerAtEpochMs].
+     */
+    fun scheduleEndOfDayAlarm(
+        context: Context,
+        triggerAtEpochMs: Long,
+    ) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            ?: return
+
+        val intent = Intent(context, HabitReminderAlarmReceiver::class.java).apply {
+            action = HabitReminderIds.ACTION_FIRE_END_OF_DAY_REMINDER
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            HabitReminderIds.END_OF_DAY_ALARM_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        if (canScheduleExactAlarms(context)) {
+            try {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtEpochMs,
+                    pendingIntent,
+                )
+                return
+            } catch (_: SecurityException) {
+                // Exact-alarm permission revoked concurrently -> fall back gracefully.
+            }
+        }
+        alarmManager.setAndAllowWhileIdle(
+            AlarmManager.RTC_WAKEUP,
+            triggerAtEpochMs,
+            pendingIntent,
+        )
+    }
+
+    /**
+     * Cancels any pending `AlarmManager` trigger for the daily end-of-day reminder.
+     */
+    fun cancelEndOfDayAlarm(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            ?: return
+        val intent = Intent(context, HabitReminderAlarmReceiver::class.java).apply {
+            action = HabitReminderIds.ACTION_FIRE_END_OF_DAY_REMINDER
+        }
+        val existing = PendingIntent.getBroadcast(
+            context,
+            HabitReminderIds.END_OF_DAY_ALARM_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        )
+        if (existing != null) {
+            alarmManager.cancel(existing)
+            existing.cancel()
+        }
+    }
+
+    /**
      * Re-arms a single alarm for every active habit stored in
-     * [HabitReminderStore] (used after boot, package replace, timezone/time
-     * change, or exact-alarm permission toggle).
+     * [HabitReminderStore] and the optional daily end-of-day reminder (used
+     * after boot, package replace, timezone/time change, or exact-alarm
+     * permission toggle).
      */
     fun rescheduleAllStoredHabits(
         context: Context,
@@ -120,6 +181,18 @@ object HabitReminderAlarmScheduler {
                 habitId = record.id,
                 triggerAtEpochMs = next.triggerAtEpochMs,
                 triggerKind = next.triggerKind,
+            )
+        }
+        val endOfDay = HabitReminderStore.getEndOfDayReminder(context)
+        if (endOfDay != null) {
+            val nextTriggerEpochMs = HabitReminderScheduleMath.computeNextDailyTriggerEpochMs(
+                hour = endOfDay.hour,
+                minute = endOfDay.minute,
+                nowEpochMs = nowEpochMs,
+            )
+            scheduleEndOfDayAlarm(
+                context = context,
+                triggerAtEpochMs = nextTriggerEpochMs,
             )
         }
     }

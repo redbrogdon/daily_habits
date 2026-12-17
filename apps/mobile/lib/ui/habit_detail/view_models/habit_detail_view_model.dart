@@ -183,6 +183,7 @@ final class HabitDetailViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         snapshot.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+        endOfDayReminder: snapshot.settings.endOfDayReminder,
       );
     }
     if (!_disposed) {
@@ -207,6 +208,7 @@ final class HabitDetailViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         snapshot.activeHabits,
         resolvedTodayHabitIds: _resolvedTodayHabitIds(),
+        endOfDayReminder: snapshot.settings.endOfDayReminder,
       );
     }
     if (!_disposed) {
@@ -421,6 +423,7 @@ final class HabitDetailViewModel extends ChangeNotifier {
       await _reminderService.reconcileAll(
         nextSnapshot.activeHabits,
         resolvedTodayHabitIds: const <String>{},
+        endOfDayReminder: nextSnapshot.settings.endOfDayReminder,
       );
     }
     return result;

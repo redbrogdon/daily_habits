@@ -1,4 +1,5 @@
 import 'package:checks/checks.dart';
+import 'package:daily_habits/domain/logic/habit_validator.dart';
 import 'package:daily_habits/domain/logic/reminder_schedule_engine.dart';
 import 'package:daily_habits/domain/models/habit.dart';
 import 'package:daily_habits/domain/models/local_date.dart';
@@ -732,6 +733,210 @@ void main() {
           .equals(DateTime.utc(2026, 12, 8, 8, 0).millisecondsSinceEpoch);
       // MUST NOT repeat daily before today's base time so iOS never fires today!
       check(plan.first.repeatsDaily).isFalse;
+    });
+  });
+
+  group('End-of-day reminder scheduling math', () {
+    test('defines disjoint ID/payload constants and copy', () {
+      check(kEndOfDayNotificationId).equals(1);
+      check(kEndOfDayNotificationId).isGreaterOrEqual(1);
+      check(kEndOfDayNotificationId).isLessThan(8);
+      check(kDefaultEndOfDayHour).equals(20);
+      check(kDefaultEndOfDayMinute).equals(0);
+      check(kEndOfDayReminderTitle).equals('Wrap up your day');
+      check(kEndOfDayReminderBody)
+          .equals('Make sure you finish recording your habits for the day.');
+      check(HabitValidator.isValidHabitId(kEndOfDayReminderPayload)).isFalse;
+
+      for (final String habitId in const <String>[
+        'hab_1',
+        'hab_2',
+        'daily_meds_morning',
+      ]) {
+        check(reminderBaseNotificationId(habitId)).isGreaterOrEqual(8);
+        for (int slot = 0; slot <= 7; slot++) {
+          final int slotId = reminderBaseNotificationId(habitId) | slot;
+          check(slotId).isGreaterOrEqual(8);
+          check(slotId == kEndOfDayNotificationId).isFalse;
+        }
+        for (int idx = 0; idx < kIosMaxPendingNotifications; idx++) {
+          final int nudgeId = iosNudgeNotificationIdForHabit(habitId, idx);
+          check(nudgeId).isGreaterOrEqual(8);
+          check(nudgeId == kEndOfDayNotificationId).isFalse;
+        }
+      }
+    });
+
+    test('computeNextDailyTriggerEpochMs picks today before base time, '
+        'tomorrow at/after base time, and respects DST transitions', () {
+      final int before2000 = DateTime.utc(
+        2026,
+        12,
+        7,
+        19,
+        59,
+        59,
+      ).millisecondsSinceEpoch;
+      final int at2000 = DateTime.utc(
+        2026,
+        12,
+        7,
+        20,
+        0,
+      ).millisecondsSinceEpoch;
+      final int after2000 = DateTime.utc(
+        2026,
+        12,
+        7,
+        20,
+        15,
+      ).millisecondsSinceEpoch;
+
+      check(
+        ReminderScheduleEngine.computeNextDailyTriggerEpochMs(
+          hour: 20,
+          minute: 0,
+          nowEpochMs: before2000,
+          wallClockEpochMs: _utcWallClock,
+          localDateOf: _utcDateOf,
+        ),
+      ).equals(DateTime.utc(2026, 12, 7, 20, 0).millisecondsSinceEpoch);
+
+      check(
+        ReminderScheduleEngine.computeNextDailyTriggerEpochMs(
+          hour: 20,
+          minute: 0,
+          nowEpochMs: at2000,
+          wallClockEpochMs: _utcWallClock,
+          localDateOf: _utcDateOf,
+        ),
+      ).equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
+
+      check(
+        ReminderScheduleEngine.computeNextDailyTriggerEpochMs(
+          hour: 20,
+          minute: 0,
+          nowEpochMs: after2000,
+          wallClockEpochMs: _utcWallClock,
+          localDateOf: _utcDateOf,
+        ),
+      ).equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
+
+      // DST spring-forward day (2026-03-08) in America/New_York keeps 20:00 wall-clock.
+      final tz.Location ny = tz.getLocation('America/New_York');
+      final int nyBeforeSpring = tz.TZDateTime(
+        ny,
+        2026,
+        3,
+        7,
+        21,
+        0,
+      ).millisecondsSinceEpoch;
+      final int nextSpring =
+          ReminderScheduleEngine.computeNextDailyTriggerEpochMs(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: nyBeforeSpring,
+            wallClockEpochMs: ({
+              required LocalDate date,
+              required int hour,
+              required int minute,
+            }) => _tzWallClock(ny, date: date, hour: hour, minute: minute),
+            localDateOf: (int ms) => _tzDateOf(ny, ms),
+          );
+      final tz.TZDateTime springDt = tz.TZDateTime.fromMillisecondsSinceEpoch(
+        ny,
+        nextSpring,
+      );
+      check(springDt.month).equals(3);
+      check(springDt.day).equals(8);
+      check(springDt.hour).equals(20);
+      check(springDt.minute).equals(0);
+    });
+
+    test('evaluateEndOfDayAlarmFire suppresses outside early tolerance and '
+        'arms tomorrow without nudges when due', () {
+      // 10s before 20:00 -> within 15s tolerance -> notify + arm tomorrow 20:00.
+      final int tenSecEarly = DateTime.utc(
+        2026,
+        12,
+        7,
+        19,
+        59,
+        50,
+      ).millisecondsSinceEpoch;
+      final ({bool shouldNotify, int nextTriggerEpochMs}) earlyAllowed =
+          ReminderScheduleEngine.evaluateEndOfDayAlarmFire(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: tenSecEarly,
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(earlyAllowed.shouldNotify).isTrue;
+      check(earlyAllowed.nextTriggerEpochMs)
+          .equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
+
+      // 20s before 20:00 -> outside 15s tolerance -> suppress + re-arm today 20:00.
+      final int twentySecEarly = DateTime.utc(
+        2026,
+        12,
+        7,
+        19,
+        59,
+        40,
+      ).millisecondsSinceEpoch;
+      final ({bool shouldNotify, int nextTriggerEpochMs}) tooEarly =
+          ReminderScheduleEngine.evaluateEndOfDayAlarmFire(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: twentySecEarly,
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(tooEarly.shouldNotify).isFalse;
+      check(tooEarly.nextTriggerEpochMs)
+          .equals(DateTime.utc(2026, 12, 7, 20, 0).millisecondsSinceEpoch);
+
+      // Delayed yesterday alarm arriving at 00:05 today -> suppress + arm today 20:00.
+      final int delayedAfterMidnight = DateTime.utc(
+        2026,
+        12,
+        8,
+        0,
+        5,
+      ).millisecondsSinceEpoch;
+      final ({bool shouldNotify, int nextTriggerEpochMs}) delayed =
+          ReminderScheduleEngine.evaluateEndOfDayAlarmFire(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: delayedAfterMidnight,
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(delayed.shouldNotify).isFalse;
+      check(delayed.nextTriggerEpochMs)
+          .equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
+
+      // Exact/on-time fire at 20:02 -> notify + arm tomorrow 20:00.
+      final int onTime = DateTime.utc(
+        2026,
+        12,
+        7,
+        20,
+        2,
+      ).millisecondsSinceEpoch;
+      final ({bool shouldNotify, int nextTriggerEpochMs}) due =
+          ReminderScheduleEngine.evaluateEndOfDayAlarmFire(
+            hour: 20,
+            minute: 0,
+            nowEpochMs: onTime,
+            wallClockEpochMs: _utcWallClock,
+            localDateOf: _utcDateOf,
+          );
+      check(due.shouldNotify).isTrue;
+      check(due.nextTriggerEpochMs)
+          .equals(DateTime.utc(2026, 12, 8, 20, 0).millisecondsSinceEpoch);
     });
   });
 }

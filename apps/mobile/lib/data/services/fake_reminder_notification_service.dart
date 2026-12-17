@@ -109,17 +109,27 @@ final class FakeReminderNotificationService
       <int, ScheduledTriggerRecord>{};
   final List<int> _cancelledIds = <int>[];
   final List<FakeReminderSyncCall> _syncCalls = <FakeReminderSyncCall>[];
+  final List<HabitReminder?> _syncEndOfDayCalls = <HabitReminder?>[];
   final List<Set<String>> _reconcileResolvedSets = <Set<String>>[];
   final Set<String> _resolvedTodayHabitIds = <String>{};
   final List<String> _snoozedHabitIds = <String>[];
   final List<PendingNativeReminderAction> _pendingNativeActions;
   final List<String> _acknowledgedNativeActionIds = <String>[];
 
+  HabitReminder? _endOfDayReminder;
   void Function(String habitId)? _onNotificationTap;
+  void Function()? _onEndOfDayReminderTap;
   void Function(String habitId)? _onMarkHabitDone;
   void Function(String habitId)? _onSkipHabitToday;
   void Function(String habitId)? _onSnoozeHabit;
   void Function()? _onPendingNativeActions;
+
+  /// Currently scheduled daily end-of-day reminder, or `null` when disabled.
+  HabitReminder? get endOfDayReminder => _endOfDayReminder;
+
+  /// Ordered history of arguments passed to [syncEndOfDayReminder].
+  List<HabitReminder?> get syncEndOfDayCalls =>
+      List<HabitReminder?>.unmodifiable(_syncEndOfDayCalls);
 
   /// Unmodifiable map of active scheduled notification records by ID.
   Map<int, ScheduledTriggerRecord> get scheduledTriggers =>
@@ -157,6 +167,11 @@ final class FakeReminderNotificationService
     _onNotificationTap?.call(habitId);
   }
 
+  /// Simulates the user tapping the daily end-of-day reminder notification.
+  void simulateEndOfDayReminderTap() {
+    _onEndOfDayReminderTap?.call();
+  }
+
   /// Simulates the user tapping an interactive notification action button
   /// ([kNotificationActionMarkDone], [kNotificationActionSkipToday], or
   /// [kNotificationActionSnooze]) for [habitId].
@@ -192,6 +207,7 @@ final class FakeReminderNotificationService
   @override
   Future<Result<void>> initialize({
     void Function(String habitId)? onNotificationTap,
+    void Function()? onEndOfDayReminderTap,
     void Function(String habitId)? onMarkHabitDone,
     void Function(String habitId)? onSkipHabitToday,
     void Function(String habitId)? onSnoozeHabit,
@@ -199,6 +215,7 @@ final class FakeReminderNotificationService
   }) async {
     initializeCallCount += 1;
     _onNotificationTap = onNotificationTap;
+    _onEndOfDayReminderTap = onEndOfDayReminderTap;
     _onMarkHabitDone = onMarkHabitDone;
     _onSkipHabitToday = onSkipHabitToday;
     _onSnoozeHabit = onSnoozeHabit;
@@ -329,9 +346,74 @@ final class FakeReminderNotificationService
   }
 
   @override
+  Future<NotificationSyncOutcome> syncEndOfDayReminder(
+    HabitReminder? reminder,
+  ) async {
+    _syncEndOfDayCalls.add(reminder);
+    _scheduledTriggers.remove(kEndOfDayNotificationId);
+    _cancelledIds.add(kEndOfDayNotificationId);
+
+    if (permissionStatus == NotificationPermissionStatus.unsupported) {
+      _endOfDayReminder = null;
+      return NotificationSyncOutcome(
+        permissionStatus: NotificationPermissionStatus.unsupported,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
+        warning: reminder != null
+            ? AppException.fromCode(
+                DomainErrorCode.notificationUnsupportedPlatform,
+              )
+            : null,
+      );
+    }
+
+    if (reminder == null) {
+      _endOfDayReminder = null;
+      return NotificationSyncOutcome(
+        permissionStatus: permissionStatus,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: exactAlarmStatus,
+      );
+    }
+
+    if (permissionStatus != NotificationPermissionStatus.granted) {
+      _endOfDayReminder = null;
+      return NotificationSyncOutcome(
+        permissionStatus: permissionStatus,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: exactAlarmStatus,
+        warning: AppException.fromCode(
+          DomainErrorCode.notificationPermissionDenied,
+        ),
+      );
+    }
+
+    if (shouldFailSchedule) {
+      _endOfDayReminder = null;
+      return NotificationSyncOutcome(
+        permissionStatus: permissionStatus,
+        scheduledTriggerCount: 0,
+        exactAlarmStatus: exactAlarmStatus,
+        warning: AppException.fromCode(
+          DomainErrorCode.notificationScheduleFailed,
+        ),
+      );
+    }
+
+    _endOfDayReminder = reminder;
+    _recordEndOfDayTrigger(reminder);
+    return NotificationSyncOutcome(
+      permissionStatus: NotificationPermissionStatus.granted,
+      scheduledTriggerCount: 1,
+      exactAlarmStatus: exactAlarmStatus,
+    );
+  }
+
+  @override
   Future<NotificationSyncOutcome> reconcileAll(
     List<Habit> habits, {
     Set<String> resolvedTodayHabitIds = const <String>{},
+    HabitReminder? endOfDayReminder,
   }) async {
     reconcileCallCount += 1;
     _reconcileResolvedSets.add(Set<String>.unmodifiable(resolvedTodayHabitIds));
@@ -345,11 +427,12 @@ final class FakeReminderNotificationService
     ];
 
     if (permissionStatus == NotificationPermissionStatus.unsupported) {
+      _endOfDayReminder = null;
       return NotificationSyncOutcome(
         permissionStatus: NotificationPermissionStatus.unsupported,
         scheduledTriggerCount: 0,
         exactAlarmStatus: ExactAlarmPermissionStatus.notApplicable,
-        warning: reminderHabits.isNotEmpty
+        warning: reminderHabits.isNotEmpty || endOfDayReminder != null
             ? AppException.fromCode(
                 DomainErrorCode.notificationUnsupportedPlatform,
               )
@@ -360,6 +443,7 @@ final class FakeReminderNotificationService
     final Set<int> expectedIds = <int>{
       for (final Habit h in reminderHabits)
         ...expectedNotificationIdsForHabit(h),
+      if (endOfDayReminder != null) kEndOfDayNotificationId,
     };
     final List<int> staleIds = <int>[
       for (final int existingId in _scheduledTriggers.keys)
@@ -370,7 +454,8 @@ final class FakeReminderNotificationService
       _cancelledIds.add(staleId);
     }
 
-    if (reminderHabits.isEmpty) {
+    if (reminderHabits.isEmpty && endOfDayReminder == null) {
+      _endOfDayReminder = null;
       return NotificationSyncOutcome(
         permissionStatus: permissionStatus,
         scheduledTriggerCount: 0,
@@ -379,6 +464,7 @@ final class FakeReminderNotificationService
     }
 
     if (permissionStatus != NotificationPermissionStatus.granted) {
+      _endOfDayReminder = null;
       return NotificationSyncOutcome(
         permissionStatus: permissionStatus,
         scheduledTriggerCount: 0,
@@ -390,6 +476,7 @@ final class FakeReminderNotificationService
     }
 
     if (shouldFailSchedule) {
+      _endOfDayReminder = null;
       return NotificationSyncOutcome(
         permissionStatus: permissionStatus,
         scheduledTriggerCount: 0,
@@ -404,6 +491,16 @@ final class FakeReminderNotificationService
     for (final Habit habit in reminderHabits) {
       await cancelHabit(habit.id);
       total += _recordHabitTriggers(habit, habit.reminder!);
+    }
+
+    if (endOfDayReminder != null) {
+      _scheduledTriggers.remove(kEndOfDayNotificationId);
+      _cancelledIds.add(kEndOfDayNotificationId);
+      _endOfDayReminder = endOfDayReminder;
+      _recordEndOfDayTrigger(endOfDayReminder);
+      total += 1;
+    } else {
+      _endOfDayReminder = null;
     }
 
     return NotificationSyncOutcome(
@@ -444,6 +541,19 @@ final class FakeReminderNotificationService
       return null;
     }
     return timezoneIdentifier;
+  }
+
+  void _recordEndOfDayTrigger(HabitReminder reminder) {
+    _scheduledTriggers[kEndOfDayNotificationId] = ScheduledTriggerRecord(
+      notificationId: kEndOfDayNotificationId,
+      habitId: kEndOfDayReminderPayload,
+      slot: 0,
+      title: kEndOfDayReminderTitle,
+      body: kEndOfDayReminderBody,
+      hour: reminder.hour,
+      minute: reminder.minute,
+      timezoneIdentifier: timezoneIdentifier,
+    );
   }
 
   int _recordHabitTriggers(Habit habit, HabitReminder reminder) {

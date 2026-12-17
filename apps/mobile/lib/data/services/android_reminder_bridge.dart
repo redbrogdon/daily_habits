@@ -11,6 +11,7 @@ const String kAndroidReminderChannelName = 'com.example.daily_habits/reminders';
 /// Initialization response returned by [AndroidReminderBridge.initialize].
 typedef AndroidReminderInitResult = ({
   String? initialTapHabitId,
+  bool initialTapEndOfDay,
   bool exactAlarmGranted,
 });
 
@@ -24,9 +25,10 @@ typedef AndroidReminderSyncResult = ({
 /// native self-chaining reminder engine (ZERO `dart:io` imports).
 abstract interface class AndroidReminderBridge {
   /// Initializes native channel v2 (deleting v1), attaches live callbacks, and
-  /// returns any cold-start notification tap habit ID plus exact-alarm status.
+  /// returns any cold-start notification tap metadata plus exact-alarm status.
   Future<AndroidReminderInitResult> initialize({
     void Function(String habitId)? onNotificationTap,
+    void Function()? onEndOfDayReminderTap,
     void Function()? onPendingNativeActions,
   });
 
@@ -50,10 +52,19 @@ abstract interface class AndroidReminderBridge {
   /// removes it from native storage.
   Future<void> cancelHabit(String habitId);
 
-  /// Reconciles all active reminder habits in native storage, pruning orphans
-  /// and arming a single alarm per habit.
+  /// Upserts or cancels the optional single daily end-of-day reminder in native
+  /// storage (`null` cancels and removes it).
+  Future<AndroidReminderSyncResult> syncEndOfDayReminder({
+    required Map<String, Object?>? endOfDayPayload,
+    required bool notificationsAllowed,
+    int? nowEpochMs,
+  });
+
+  /// Reconciles all active reminder habits and optional end-of-day reminder in
+  /// native storage, pruning orphans and arming a single alarm per item.
   Future<AndroidReminderSyncResult> reconcileAll({
     required List<Map<String, Object?>> habitPayloads,
+    Map<String, Object?>? endOfDayPayload,
     required bool notificationsAllowed,
     int? nowEpochMs,
   });
@@ -75,28 +86,40 @@ final class MethodChannelAndroidReminderBridge
 
   final MethodChannel _channel;
   void Function(String habitId)? _onNotificationTap;
+  void Function()? _onEndOfDayReminderTap;
   void Function()? _onPendingNativeActions;
 
   @override
   Future<AndroidReminderInitResult> initialize({
     void Function(String habitId)? onNotificationTap,
+    void Function()? onEndOfDayReminderTap,
     void Function()? onPendingNativeActions,
   }) async {
     _onNotificationTap = onNotificationTap;
+    _onEndOfDayReminderTap = onEndOfDayReminderTap;
     _onPendingNativeActions = onPendingNativeActions;
     _channel.setMethodCallHandler(_handleNativeCallback);
 
     final Object? raw = await _channel.invokeMethod<Object?>('initialize');
     if (raw is! Map<Object?, Object?>) {
-      return (initialTapHabitId: null, exactAlarmGranted: false);
+      return (
+        initialTapHabitId: null,
+        initialTapEndOfDay: false,
+        exactAlarmGranted: false,
+      );
     }
     final Object? rawTapId = raw['initialTapHabitId'];
     final String? validatedTapId =
         rawTapId is String && HabitValidator.isValidHabitId(rawTapId)
         ? rawTapId
         : null;
+    final bool initialTapEndOfDay = raw['initialTapEndOfDay'] == true;
     final bool exactGranted = raw['exactAlarmGranted'] == true;
-    return (initialTapHabitId: validatedTapId, exactAlarmGranted: exactGranted);
+    return (
+      initialTapHabitId: validatedTapId,
+      initialTapEndOfDay: initialTapEndOfDay,
+      exactAlarmGranted: exactGranted,
+    );
   }
 
   @override
@@ -142,8 +165,26 @@ final class MethodChannelAndroidReminderBridge
   }
 
   @override
+  Future<AndroidReminderSyncResult> syncEndOfDayReminder({
+    required Map<String, Object?>? endOfDayPayload,
+    required bool notificationsAllowed,
+    int? nowEpochMs,
+  }) async {
+    final Object? raw = await _channel.invokeMethod<Object?>(
+      'syncEndOfDayReminder',
+      <String, Object?>{
+        'endOfDayReminder': endOfDayPayload,
+        'notificationsAllowed': notificationsAllowed,
+        'nowEpochMs': ?nowEpochMs,
+      },
+    );
+    return _parseSyncResult(raw);
+  }
+
+  @override
   Future<AndroidReminderSyncResult> reconcileAll({
     required List<Map<String, Object?>> habitPayloads,
+    Map<String, Object?>? endOfDayPayload,
     required bool notificationsAllowed,
     int? nowEpochMs,
   }) async {
@@ -151,6 +192,7 @@ final class MethodChannelAndroidReminderBridge
       'reconcileAll',
       <String, Object?>{
         'habits': habitPayloads,
+        'endOfDayReminder': endOfDayPayload,
         'notificationsAllowed': notificationsAllowed,
         'nowEpochMs': ?nowEpochMs,
       },
@@ -202,6 +244,12 @@ final class MethodChannelAndroidReminderBridge
               // Isolate tap handler failures from platform channel frames.
             }
           }
+        }
+      case 'onEndOfDayReminderTap':
+        try {
+          _onEndOfDayReminderTap?.call();
+        } on Object {
+          // Isolate end-of-day tap handler failures from channel frames.
         }
       case 'onPendingNativeActions':
         try {
@@ -270,6 +318,7 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
   /// Creates a [FakeAndroidReminderBridge].
   FakeAndroidReminderBridge({
     this.initialTapHabitId,
+    this.initialTapEndOfDay = false,
     this.exactAlarmGranted = true,
     this.exactAlarmAfterRequest,
     List<PendingNativeReminderAction>? initialPendingActions,
@@ -279,6 +328,9 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
 
   /// Optional cold-start habit ID returned by [initialize].
   String? initialTapHabitId;
+
+  /// Whether cold-start [initialize] reports an end-of-day reminder tap.
+  bool initialTapEndOfDay;
 
   /// Current simulated exact-alarm permission state.
   bool exactAlarmGranted;
@@ -299,6 +351,9 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
   final Map<String, Map<String, Object?>> syncedHabits =
       <String, Map<String, Object?>>{};
 
+  /// Last synced or reconciled end-of-day reminder payload (`null` when disabled).
+  Map<String, Object?>? endOfDayPayload;
+
   /// History of `rearmIfPastToday` flags recorded per habit ID.
   final List<({String habitId, bool rearmIfPastToday, String? resolvedDateIso})>
   syncHistory =
@@ -312,6 +367,7 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
 
   final List<PendingNativeReminderAction> _pendingActions;
   void Function(String habitId)? _onNotificationTap;
+  void Function()? _onEndOfDayReminderTap;
   void Function()? _onPendingNativeActions;
 
   /// Current unacknowledged pending native actions.
@@ -321,6 +377,11 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
   /// Simulates a live Kotlin -> Dart notification tap callback.
   void simulateNotificationTap(String habitId) {
     _onNotificationTap?.call(habitId);
+  }
+
+  /// Simulates a live Kotlin -> Dart end-of-day reminder tap callback.
+  void simulateEndOfDayReminderTap() {
+    _onEndOfDayReminderTap?.call();
   }
 
   /// Simulates a native Android background notification action arriving live.
@@ -350,15 +411,23 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
   @override
   Future<AndroidReminderInitResult> initialize({
     void Function(String habitId)? onNotificationTap,
+    void Function()? onEndOfDayReminderTap,
     void Function()? onPendingNativeActions,
   }) async {
     _throwIfConfigured();
     initializeCallCount += 1;
     _onNotificationTap = onNotificationTap;
+    _onEndOfDayReminderTap = onEndOfDayReminderTap;
     _onPendingNativeActions = onPendingNativeActions;
     final String? tap = initialTapHabitId;
     initialTapHabitId = null;
-    return (initialTapHabitId: tap, exactAlarmGranted: exactAlarmGranted);
+    final bool endOfDayTap = initialTapEndOfDay;
+    initialTapEndOfDay = false;
+    return (
+      initialTapHabitId: tap,
+      initialTapEndOfDay: endOfDayTap,
+      exactAlarmGranted: exactAlarmGranted,
+    );
   }
 
   @override
@@ -406,8 +475,25 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
   }
 
   @override
+  Future<AndroidReminderSyncResult> syncEndOfDayReminder({
+    required Map<String, Object?>? endOfDayPayload,
+    required bool notificationsAllowed,
+    int? nowEpochMs,
+  }) async {
+    _throwIfConfigured();
+    this.endOfDayPayload = endOfDayPayload == null
+        ? null
+        : Map<String, Object?>.of(endOfDayPayload);
+    return (
+      scheduledCount: notificationsAllowed && endOfDayPayload != null ? 1 : 0,
+      exactAlarmGranted: exactAlarmGranted,
+    );
+  }
+
+  @override
   Future<AndroidReminderSyncResult> reconcileAll({
     required List<Map<String, Object?>> habitPayloads,
+    Map<String, Object?>? endOfDayPayload,
     required bool notificationsAllowed,
     int? nowEpochMs,
   }) async {
@@ -417,8 +503,12 @@ final class FakeAndroidReminderBridge implements AndroidReminderBridge {
       final String id = payload['id']! as String;
       syncedHabits[id] = Map<String, Object?>.of(payload);
     }
+    this.endOfDayPayload = endOfDayPayload == null
+        ? null
+        : Map<String, Object?>.of(endOfDayPayload);
+    final int total = habitPayloads.length + (endOfDayPayload != null ? 1 : 0);
     return (
-      scheduledCount: notificationsAllowed ? habitPayloads.length : 0,
+      scheduledCount: notificationsAllowed ? total : 0,
       exactAlarmGranted: exactAlarmGranted,
     );
   }

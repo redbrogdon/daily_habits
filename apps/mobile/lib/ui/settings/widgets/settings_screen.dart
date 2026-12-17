@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../config/app_env.dart';
 import '../../../data/repositories/habit_repository.dart';
 import '../../../data/services/reminder_notification_service.dart';
+import '../../../domain/models/habit.dart';
 import '../../../domain/models/habit_settings.dart';
 import '../../../utils/result.dart';
 import '../../core/themes/app_theme.dart';
@@ -135,6 +136,43 @@ final class _SettingsScreenState extends State<SettingsScreen>
     }
   }
 
+  Future<void> _handleToggleEndOfDayReminder(bool enabled) async {
+    final Result<HabitSettings> result = await widget.viewModel
+        .setEndOfDayReminderEnabled(enabled: enabled);
+    if (!mounted) {
+      return;
+    }
+    if (result case Error<HabitSettings>(:final Exception error)) {
+      _showMessage(domainErrorToUiMessage(error));
+    }
+  }
+
+  Future<void> _handlePickEndOfDayReminderTime() async {
+    if (ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    final HabitReminder currentTime =
+        widget.viewModel.effectiveEndOfDayReminderTime;
+    final TimeOfDay? picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: currentTime.hour,
+        minute: currentTime.minute,
+      ),
+    );
+    if (picked == null || !mounted) {
+      return;
+    }
+    final Result<HabitSettings> result = await widget.viewModel
+        .setEndOfDayReminderTime(hour: picked.hour, minute: picked.minute);
+    if (!mounted) {
+      return;
+    }
+    if (result case Error<HabitSettings>(:final Exception error)) {
+      _showMessage(domainErrorToUiMessage(error));
+    }
+  }
+
   void _showMessage(String message) {
     showAppSnackBar(messenger: ScaffoldMessenger.of(context), message: message);
   }
@@ -159,6 +197,12 @@ final class _SettingsScreenState extends State<SettingsScreen>
                   onOpenThemePresetSheet: _openThemePresetSheet,
                   onRequestNotifications: _handleRequestNotifications,
                   onRequestExactAlarms: _handleRequestExactAlarms,
+                  onToggleEndOfDayReminder: (bool enabled) {
+                    unawaited(_handleToggleEndOfDayReminder(enabled));
+                  },
+                  onPickEndOfDayReminderTime: () {
+                    unawaited(_handlePickEndOfDayReminderTime());
+                  },
                   onOpenArchivedHabits: widget.onOpenArchivedHabits,
                   onOpenDesignSystem: widget.onOpenDesignSystem,
                 );
@@ -178,6 +222,8 @@ final class const _SettingsBody({
   required final VoidCallback onOpenThemePresetSheet,
   required final VoidCallback onRequestNotifications,
   required final VoidCallback onRequestExactAlarms,
+  required final ValueChanged<bool> onToggleEndOfDayReminder,
+  required final VoidCallback onPickEndOfDayReminderTime,
   required final VoidCallback onOpenArchivedHabits,
   required final VoidCallback? onOpenDesignSystem,
 }) extends StatelessWidget {
@@ -226,57 +272,70 @@ final class const _SettingsBody({
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxContentWidth),
-        child: ListView(
+        child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
             tokens.spacingUnit * 1.5,
             horizontalPadding,
             tokens.spacingUnit * 4,
           ),
-          children: <Widget>[
-            const _SectionTitle(label: 'Appearance'),
-            SizedBox(height: tokens.spacingUnit),
-            _AppearanceSettingsCard(
-              selectedThemeMode: viewModel.themeMode,
-              activePreset: activePreset,
-              onThemeModeChanged: onThemeModeChanged,
-              onOpenThemePresetSheet: onOpenThemePresetSheet,
-            ),
-            SizedBox(height: tokens.spacingUnit * 2.5),
-            const _SectionTitle(label: 'Reminders'),
-            SizedBox(height: tokens.spacingUnit),
-            _RemindersSettingsCard(
-              remindersSupported: viewModel.remindersSupported,
-              permissionStatus: viewModel.permissionStatus,
-              exactAlarmStatus: viewModel.exactAlarmStatus,
-              currentTimezone: viewModel.currentTimezone,
-              isRequestingPermission: viewModel.isRequestingPermission,
-              onRequestNotifications: onRequestNotifications,
-              onRequestExactAlarms: onRequestExactAlarms,
-            ),
-            SizedBox(height: tokens.spacingUnit * 2.5),
-            const _SectionTitle(label: 'Habits & data'),
-            SizedBox(height: tokens.spacingUnit),
-            _ArchivedHabitsEntryCard(
-              archivedCount: viewModel.archivedHabitCount,
-              onTap: onOpenArchivedHabits,
-            ),
-            SizedBox(height: tokens.spacingUnit * 1.25),
-            _LocalStorageSummaryCard(
-              activeCount: viewModel.activeHabitCount,
-              archivedCount: viewModel.archivedHabitCount,
-            ),
-            if (kDebugMode && onOpenDesignSystem != null) ...<Widget>[
-              SizedBox(height: tokens.spacingUnit * 2.5),
-              const _SectionTitle(label: 'Developer'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              const _SectionTitle(label: 'Appearance'),
               SizedBox(height: tokens.spacingUnit),
-              _DeveloperWorkbenchCard(onTap: onOpenDesignSystem!),
+              _AppearanceSettingsCard(
+                selectedThemeMode: viewModel.themeMode,
+                activePreset: activePreset,
+                onThemeModeChanged: onThemeModeChanged,
+                onOpenThemePresetSheet: onOpenThemePresetSheet,
+              ),
+              SizedBox(height: tokens.spacingUnit * 2.5),
+              const _SectionTitle(label: 'Reminders'),
+              SizedBox(height: tokens.spacingUnit),
+              _RemindersSettingsCard(
+                remindersSupported: viewModel.remindersSupported,
+                permissionStatus: viewModel.permissionStatus,
+                exactAlarmStatus: viewModel.exactAlarmStatus,
+                currentTimezone: viewModel.currentTimezone,
+                isRequestingPermission: viewModel.isRequestingPermission,
+                onRequestNotifications: onRequestNotifications,
+                onRequestExactAlarms: onRequestExactAlarms,
+              ),
+              if (viewModel.remindersSupported) ...<Widget>[
+                SizedBox(height: tokens.spacingUnit * 1.25),
+                _EndOfDayReminderCard(
+                  enabled: viewModel.endOfDayReminderEnabled,
+                  effectiveTime: viewModel.effectiveEndOfDayReminderTime,
+                  permissionStatus: viewModel.permissionStatus,
+                  onToggleChanged: onToggleEndOfDayReminder,
+                  onPickTime: onPickEndOfDayReminderTime,
+                ),
+              ],
+              SizedBox(height: tokens.spacingUnit * 2.5),
+              const _SectionTitle(label: 'Habits & data'),
+              SizedBox(height: tokens.spacingUnit),
+              _ArchivedHabitsEntryCard(
+                archivedCount: viewModel.archivedHabitCount,
+                onTap: onOpenArchivedHabits,
+              ),
+              SizedBox(height: tokens.spacingUnit * 1.25),
+              _LocalStorageSummaryCard(
+                activeCount: viewModel.activeHabitCount,
+                archivedCount: viewModel.archivedHabitCount,
+              ),
+              if (kDebugMode && onOpenDesignSystem != null) ...<Widget>[
+                SizedBox(height: tokens.spacingUnit * 2.5),
+                const _SectionTitle(label: 'Developer'),
+                SizedBox(height: tokens.spacingUnit),
+                _DeveloperWorkbenchCard(onTap: onOpenDesignSystem!),
+              ],
+              SizedBox(height: tokens.spacingUnit * 2.5),
+              const _SectionTitle(label: 'About'),
+              SizedBox(height: tokens.spacingUnit),
+              const _AboutSettingsCard(),
             ],
-            SizedBox(height: tokens.spacingUnit * 2.5),
-            const _SectionTitle(label: 'About'),
-            SizedBox(height: tokens.spacingUnit),
-            const _AboutSettingsCard(),
-          ],
+          ),
         ),
       ),
     );
@@ -750,6 +809,73 @@ final class const _RemindersSettingsCard({
             value: currentTimezone ?? 'Device local',
             leadingIcon: Icons.public_outlined,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+final class const _EndOfDayReminderCard({
+  required final bool enabled,
+  required final HabitReminder effectiveTime,
+  required final NotificationPermissionStatus permissionStatus,
+  required final ValueChanged<bool> onToggleChanged,
+  required final VoidCallback onPickTime,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final AppDesignTokens tokens = AppDesignTokens.of(context);
+    final String formattedClock = formatReminderClock(context, effectiveTime);
+
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'End-of-day reminder',
+              style: theme.textTheme.titleMedium,
+            ),
+            subtitle: Text(
+              enabled ? formattedClock : 'Off',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            value: enabled,
+            onChanged: onToggleChanged,
+          ),
+          SizedBox(height: tokens.spacingUnit * 0.5),
+          Text(
+            "One daily reminder to finish recording today's habits.",
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          if (enabled) ...<Widget>[
+            SizedBox(height: tokens.spacingUnit * 1.25),
+            AppButton(
+              label: '$formattedClock — Change time',
+              leadingIcon: Icons.access_time,
+              variant: AppButtonVariant.outline,
+              expand: true,
+              onPressed: onPickTime,
+            ),
+            if (permissionStatus ==
+                NotificationPermissionStatus.denied) ...<Widget>[
+              SizedBox(height: tokens.spacingUnit),
+              Text(
+                'Notifications are turned off in system settings. Allow '
+                'notifications above to receive your end-of-day reminder.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
         ],
       ),
     );

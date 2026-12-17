@@ -15,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 class HabitReminderChannelHandler(
     private val context: Context,
     private val consumeInitialTapHabitId: () -> String?,
+    private val consumeInitialTapEndOfDay: () -> Boolean,
     private val onChannelInitialized: () -> Unit,
 ) : MethodChannel.MethodCallHandler {
 
@@ -28,6 +29,7 @@ class HabitReminderChannelHandler(
                 "requestExactAlarmPermission" -> handleRequestExactAlarmPermission(result)
                 "syncHabit" -> handleSyncHabit(call, result)
                 "cancelHabit" -> handleCancelHabit(call, result)
+                "syncEndOfDayReminder" -> handleSyncEndOfDayReminder(call, result)
                 "reconcileAll" -> handleReconcileAll(call, result)
                 "getPendingActions" -> handleGetPendingActions(result)
                 "acknowledgePendingActions" -> handleAcknowledgePendingActions(call, result)
@@ -42,10 +44,12 @@ class HabitReminderChannelHandler(
         HabitReminderNotifier.ensureChannel(context)
         onChannelInitialized()
         val initialTap = consumeInitialTapHabitId()
+        val initialTapEndOfDay = consumeInitialTapEndOfDay()
         val exactGranted = HabitReminderAlarmScheduler.canScheduleExactAlarms(context)
         result.success(
             mapOf(
                 "initialTapHabitId" to initialTap,
+                "initialTapEndOfDay" to initialTapEndOfDay,
                 "exactAlarmGranted" to exactGranted,
             ),
         )
@@ -147,6 +151,58 @@ class HabitReminderChannelHandler(
         result.success(null)
     }
 
+    private fun handleSyncEndOfDayReminder(call: MethodCall, result: MethodChannel.Result) {
+        val args = call.arguments as? Map<*, *>
+        if (args == null) {
+            result.error("INVALID_ARGS", "Missing syncEndOfDayReminder arguments.", null)
+            return
+        }
+        val rawReminder = args["endOfDayReminder"]
+        val config = if (rawReminder == null) {
+            null
+        } else {
+            val map = rawReminder as? Map<*, *>
+            val parsed = HabitReminderStore.parseEndOfDayPayload(map)
+            if (parsed == null) {
+                result.error("INVALID_ARGS", "Invalid end-of-day reminder payload.", null)
+                return
+            }
+            parsed
+        }
+
+        val notificationsAllowed = args["notificationsAllowed"] == true
+        val nowEpochMs = (args["nowEpochMs"] as? Number)?.toLong()
+            ?.takeIf { it > 0L }
+            ?: System.currentTimeMillis()
+
+        HabitReminderStore.setEndOfDayReminder(context, config)
+
+        val scheduledCount = if (notificationsAllowed && config != null) {
+            HabitReminderNotifier.ensureChannel(context)
+            val nextTriggerEpochMs = HabitReminderScheduleMath.computeNextDailyTriggerEpochMs(
+                hour = config.hour,
+                minute = config.minute,
+                nowEpochMs = nowEpochMs,
+            )
+            HabitReminderAlarmScheduler.scheduleEndOfDayAlarm(
+                context = context,
+                triggerAtEpochMs = nextTriggerEpochMs,
+            )
+            1
+        } else {
+            HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
+            HabitReminderNotifier.cancelEndOfDayNotification(context)
+            0
+        }
+
+        result.success(
+            mapOf(
+                "scheduledCount" to scheduledCount,
+                "exactAlarmGranted" to HabitReminderAlarmScheduler.canScheduleExactAlarms(context),
+            ),
+        )
+    }
+
     private fun handleReconcileAll(call: MethodCall, result: MethodChannel.Result) {
         val args = call.arguments as? Map<*, *>
         if (args == null) {
@@ -157,6 +213,19 @@ class HabitReminderChannelHandler(
         if (rawHabits == null) {
             result.error("INVALID_ARGS", "Missing habits list.", null)
             return
+        }
+
+        val rawEndOfDay = args["endOfDayReminder"]
+        val endOfDayConfig = if (rawEndOfDay == null) {
+            null
+        } else {
+            val map = rawEndOfDay as? Map<*, *>
+            val parsed = HabitReminderStore.parseEndOfDayPayload(map)
+            if (parsed == null) {
+                result.error("INVALID_ARGS", "Invalid end-of-day reminder payload.", null)
+                return
+            }
+            parsed
         }
 
         val parsedHabits = mutableListOf<HabitNativeRecord>()
@@ -212,6 +281,24 @@ class HabitReminderChannelHandler(
                 HabitReminderAlarmScheduler.cancelAlarm(context, record.id)
                 HabitReminderNotifier.cancelNotification(context, record.id)
             }
+        }
+
+        HabitReminderStore.setEndOfDayReminder(context, endOfDayConfig)
+        if (notificationsAllowed && endOfDayConfig != null) {
+            HabitReminderNotifier.ensureChannel(context)
+            val nextTriggerEpochMs = HabitReminderScheduleMath.computeNextDailyTriggerEpochMs(
+                hour = endOfDayConfig.hour,
+                minute = endOfDayConfig.minute,
+                nowEpochMs = nowEpochMs,
+            )
+            HabitReminderAlarmScheduler.scheduleEndOfDayAlarm(
+                context = context,
+                triggerAtEpochMs = nextTriggerEpochMs,
+            )
+            scheduledCount += 1
+        } else {
+            HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
+            HabitReminderNotifier.cancelEndOfDayNotification(context)
         }
 
         result.success(

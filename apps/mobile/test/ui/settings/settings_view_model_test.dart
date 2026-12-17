@@ -1,5 +1,6 @@
 import 'package:checks/checks.dart';
 import 'package:daily_habits/data/repositories/fake_habit_repository.dart';
+import 'package:daily_habits/data/repositories/habit_repository.dart';
 import 'package:daily_habits/data/services/fake_reminder_notification_service.dart';
 import 'package:daily_habits/data/services/reminder_notification_service.dart';
 import 'package:daily_habits/domain/errors/domain_error.dart';
@@ -270,6 +271,223 @@ void main() {
             .equals(AppTheme.defaultPreset.id);
         check(AppTheme.presetForId('midnight-obsidian').id)
             .equals('midnight-obsidian');
+      },
+    );
+
+    test('end-of-day reminder defaults to 20:00 off, requests permission once, '
+        'persists time changes, and cancels cleanly when disabled', () async {
+      final FakeHabitRepository repository = FakeHabitRepository(
+        clock: _mondayClock,
+      );
+      final FakeReminderNotificationService reminderService =
+          FakeReminderNotificationService(
+            permissionStatus: NotificationPermissionStatus.notDetermined,
+            permissionAfterRequest: NotificationPermissionStatus.granted,
+          );
+      final SettingsViewModel vm = SettingsViewModel(
+        habitRepository: repository,
+        reminderService: reminderService,
+        clock: _mondayClock,
+      );
+      addTearDown(() {
+        vm.dispose();
+        repository.dispose();
+      });
+
+      await Future<void>.delayed(Duration.zero);
+      check(vm.endOfDayReminderEnabled).isFalse;
+      check(vm.endOfDayReminder).isNull;
+      check(vm.effectiveEndOfDayReminderTime)
+          .equals(const HabitReminder(hour: 20, minute: 0));
+
+      // Enabling transitions permission notDetermined -> granted, persists 20:00,
+      // and syncs the OS reminder.
+      final Result<HabitSettings> enableResult = await vm
+          .setEndOfDayReminderEnabled(enabled: true);
+      check(enableResult).isA<Ok<HabitSettings>>();
+      check(vm.endOfDayReminderEnabled).isTrue;
+      check(vm.endOfDayReminder)
+          .equals(const HabitReminder(hour: 20, minute: 0));
+      check(repository.snapshot.value.settings.endOfDayReminder)
+          .equals(const HabitReminder(hour: 20, minute: 0));
+      check(repository.snapshot.value.settings.notificationsPermissionPrompted)
+          .isTrue;
+      check(reminderService.permissionRequestCount).equals(1);
+      check(reminderService.syncEndOfDayCalls.length).equals(1);
+      check(reminderService.syncEndOfDayCalls.last)
+          .equals(const HabitReminder(hour: 20, minute: 0));
+      check(reminderService.endOfDayReminder)
+          .equals(const HabitReminder(hour: 20, minute: 0));
+
+      // Enabling again while already enabled is an idempotent no-op.
+      final Result<HabitSettings> duplicateEnable = await vm
+          .setEndOfDayReminderEnabled(enabled: true);
+      check(duplicateEnable).isA<Ok<HabitSettings>>();
+      check(reminderService.syncEndOfDayCalls.length).equals(1);
+
+      // Changing time updates persisted reminder & reschedules.
+      final Result<HabitSettings> timeResult = await vm.setEndOfDayReminderTime(
+        hour: 21,
+        minute: 30,
+      );
+      check(timeResult).isA<Ok<HabitSettings>>();
+      check(vm.endOfDayReminder)
+          .equals(const HabitReminder(hour: 21, minute: 30));
+      check(vm.effectiveEndOfDayReminderTime)
+          .equals(const HabitReminder(hour: 21, minute: 30));
+      check(reminderService.syncEndOfDayCalls.length).equals(2);
+      check(reminderService.endOfDayReminder)
+          .equals(const HabitReminder(hour: 21, minute: 30));
+
+      // Out-of-bounds time fails validation without modifying state or service.
+      final Result<HabitSettings> invalidTime = await vm
+          .setEndOfDayReminderTime(hour: 24, minute: 0);
+      check(invalidTime)
+          .isA<Error<HabitSettings>>()
+          .has('error', (Error<HabitSettings> e) => e.error)
+          .isA<AppException>()
+          .has('code', (AppException a) => a.code)
+          .equals(DomainErrorCode.validationReminderTimeInvalid);
+      check(vm.endOfDayReminder)
+          .equals(const HabitReminder(hour: 21, minute: 30));
+      check(reminderService.syncEndOfDayCalls.length).equals(2);
+
+      // Disabling clears persisted reminder, cancels OS notification, and
+      // preserves last selected time for re-enabling.
+      final Result<HabitSettings> disableResult = await vm
+          .setEndOfDayReminderEnabled(enabled: false);
+      check(disableResult).isA<Ok<HabitSettings>>();
+      check(vm.endOfDayReminderEnabled).isFalse;
+      check(vm.endOfDayReminder).isNull;
+      check(vm.effectiveEndOfDayReminderTime)
+          .equals(const HabitReminder(hour: 21, minute: 30));
+      check(repository.snapshot.value.settings.endOfDayReminder).isNull;
+      check(reminderService.syncEndOfDayCalls.length).equals(3);
+      check(reminderService.syncEndOfDayCalls.last).isNull;
+      check(reminderService.endOfDayReminder).isNull;
+      check(reminderService.cancelledIds).contains(kEndOfDayNotificationId);
+
+      // Re-enabling restores 21:30 instead of resetting to 20:00.
+      final Result<HabitSettings> reenableResult = await vm
+          .setEndOfDayReminderEnabled(enabled: true);
+      check(reenableResult).isA<Ok<HabitSettings>>();
+      check(vm.endOfDayReminder)
+          .equals(const HabitReminder(hour: 21, minute: 30));
+      check(reminderService.endOfDayReminder)
+          .equals(const HabitReminder(hour: 21, minute: 30));
+    });
+
+    test('reconcileAll forwards endOfDayReminder on permission/resume/reset, '
+        'respects denied permission without re-prompting, and guards non-ready storage', () async {
+      const HabitReminder savedTime = HabitReminder(hour: 19, minute: 45);
+      final FakeHabitRepository repository = FakeHabitRepository(
+        initialSettings: const HabitSettings(
+          lastKnownTimezone: 'UTC',
+          notificationsPermissionPrompted: true,
+          endOfDayReminder: savedTime,
+        ),
+        clock: _mondayClock,
+      );
+      final FakeReminderNotificationService reminderService =
+          FakeReminderNotificationService(
+            permissionStatus: NotificationPermissionStatus.denied,
+            permissionAfterRequest: NotificationPermissionStatus.granted,
+            exactAlarmStatus: ExactAlarmPermissionStatus.denied,
+            exactAlarmAfterRequest: ExactAlarmPermissionStatus.granted,
+          );
+      final SettingsViewModel vm = SettingsViewModel(
+        habitRepository: repository,
+        reminderService: reminderService,
+        clock: _mondayClock,
+      );
+      addTearDown(() {
+        vm.dispose();
+        repository.dispose();
+      });
+
+      await Future<void>.delayed(Duration.zero);
+      check(vm.endOfDayReminderEnabled).isTrue;
+      check(vm.endOfDayReminder).equals(savedTime);
+      check(vm.effectiveEndOfDayReminderTime).equals(savedTime);
+
+      // Toggling off & back on when permission is denied persists without
+      // invoking requestPermission().
+      await vm.setEndOfDayReminderEnabled(enabled: false);
+      await vm.setEndOfDayReminderEnabled(enabled: true);
+      check(reminderService.permissionRequestCount).equals(0);
+      check(vm.endOfDayReminder).equals(savedTime);
+      check(reminderService.endOfDayReminder).isNull;
+
+      // requestNotificationPermission forwards endOfDayReminder to reconcileAll.
+      await vm.requestNotificationPermission();
+      check(reminderService.reconcileCallCount).equals(1);
+      check(reminderService.endOfDayReminder).equals(savedTime);
+
+      // requestExactAlarmPermission forwards endOfDayReminder to reconcileAll.
+      await vm.requestExactAlarmPermission();
+      check(reminderService.reconcileCallCount).equals(2);
+      check(reminderService.endOfDayReminder).equals(savedTime);
+
+      // recheckOnResume forwards endOfDayReminder when permission becomes granted.
+      reminderService.permissionStatus = NotificationPermissionStatus.denied;
+      await vm.recheckOnResume();
+      reminderService.permissionStatus = NotificationPermissionStatus.granted;
+      await vm.recheckOnResume();
+      check(reminderService.reconcileCallCount).equals(3);
+      check(reminderService.endOfDayReminder).equals(savedTime);
+
+      // Non-ready storage guards end-of-day mutations.
+      repository.simulateCorrupted();
+      final Result<HabitSettings> corruptedToggle = await vm
+          .setEndOfDayReminderEnabled(enabled: false);
+      check(corruptedToggle).isA<Error<HabitSettings>>();
+      final Result<HabitSettings> corruptedTime = await vm
+          .setEndOfDayReminderTime(hour: 18, minute: 0);
+      check(corruptedTime).isA<Error<HabitSettings>>();
+
+      // resetCorruptedStorage reconciles with cleared endOfDayReminder (null).
+      final Result<HabitStoreSnapshot> resetResult = await vm
+          .resetCorruptedStorage();
+      check(resetResult).isA<Ok<HabitStoreSnapshot>>();
+      check(reminderService.reconcileCallCount).equals(4);
+      check(reminderService.endOfDayReminder).isNull;
+    });
+
+    test(
+      'setEndOfDayReminderEnabled requests OS permission when status is '
+      'denied and notificationsPermissionPrompted is false (Android 13+)',
+      () async {
+        final FakeHabitRepository repository = FakeHabitRepository(
+          initialSettings: const HabitSettings(
+            notificationsPermissionPrompted: false,
+          ),
+          clock: _mondayClock,
+        );
+        final FakeReminderNotificationService reminderService =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.denied,
+              permissionAfterRequest: NotificationPermissionStatus.granted,
+            );
+        final SettingsViewModel vm = SettingsViewModel(
+          habitRepository: repository,
+          reminderService: reminderService,
+          clock: _mondayClock,
+        );
+        addTearDown(() {
+          vm.dispose();
+          repository.dispose();
+        });
+
+        await Future<void>.delayed(Duration.zero);
+        final Result<HabitSettings> result = await vm
+            .setEndOfDayReminderEnabled(enabled: true);
+        check(result).isA<Ok<HabitSettings>>();
+        check(reminderService.permissionRequestCount).equals(1);
+        check(
+          repository.snapshot.value.settings.notificationsPermissionPrompted,
+        ).isTrue;
+        check(reminderService.endOfDayReminder)
+            .equals(const HabitReminder(hour: 20, minute: 0));
       },
     );
   });

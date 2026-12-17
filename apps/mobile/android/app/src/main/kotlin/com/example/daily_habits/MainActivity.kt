@@ -17,6 +17,7 @@ class MainActivity : FlutterActivity() {
     private var reminderChannel: MethodChannel? = null
     private var channelInitialized: Boolean = false
     private var pendingLaunchHabitId: String? = null
+    private var pendingLaunchEndOfDay: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +36,11 @@ class MainActivity : FlutterActivity() {
                 consumeInitialTapHabitId = {
                     val pending = pendingLaunchHabitId
                     pendingLaunchHabitId = null
+                    pending
+                },
+                consumeInitialTapEndOfDay = {
+                    val pending = pendingLaunchEndOfDay
+                    pendingLaunchEndOfDay = false
                     pending
                 },
                 onChannelInitialized = {
@@ -66,6 +72,37 @@ class MainActivity : FlutterActivity() {
         if (intent == null) {
             return
         }
+        val isEndOfDayTap = try {
+            intent.getBooleanExtra(HabitReminderIds.EXTRA_END_OF_DAY_REMINDER, false)
+        } catch (_: Exception) {
+            false
+        }
+        if (isEndOfDayTap) {
+            // Clear extra so configuration changes do not replay the tap.
+            try {
+                intent.removeExtra(HabitReminderIds.EXTRA_END_OF_DAY_REMINDER)
+            } catch (_: Exception) {
+                return
+            }
+            val channel = reminderChannel
+            if (deliverImmediately && channelInitialized && channel != null) {
+                mainHandler.post {
+                    try {
+                        channel.invokeMethod(
+                            "onEndOfDayReminderTap",
+                            emptyMap<String, Any>(),
+                        )
+                    } catch (_: Exception) {
+                        // Ignore if Dart engine detached concurrently.
+                    }
+                }
+            } else {
+                pendingLaunchEndOfDay = true
+                pendingLaunchHabitId = null
+            }
+            return
+        }
+
         val rawHabitId = try {
             intent.getStringExtra(HabitReminderIds.EXTRA_HABIT_ID)
         } catch (_: Exception) {
@@ -94,6 +131,7 @@ class MainActivity : FlutterActivity() {
             }
         } else {
             pendingLaunchHabitId = rawHabitId
+            pendingLaunchEndOfDay = false
         }
     }
 

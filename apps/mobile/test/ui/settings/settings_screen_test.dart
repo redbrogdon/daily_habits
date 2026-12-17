@@ -595,6 +595,36 @@ void main() {
                 .hasAction(SemanticsAction.tap),
           ).isTrue;
 
+          final Finder eodSwitch = find.widgetWithText(
+            SwitchListTile,
+            'End-of-day reminder',
+          );
+          await tester.scrollUntilVisible(
+            eodSwitch,
+            200,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await tester.pumpAndSettle();
+          check(
+            tester
+                .getSemantics(eodSwitch)
+                .getSemanticsData()
+                .hasAction(SemanticsAction.tap),
+          ).isTrue;
+
+          await tester.tap(eodSwitch);
+          await tester.pumpAndSettle();
+
+          final Finder changeTimeBtn = find.text('8:00 PM — Change time');
+          await tester.ensureVisible(changeTimeBtn);
+          await tester.pumpAndSettle();
+          check(
+            tester
+                .getSemantics(changeTimeBtn)
+                .getSemanticsData()
+                .hasAction(SemanticsAction.tap),
+          ).isTrue;
+
           final Finder archivedCard = find.bySemanticsLabel(
             RegExp(r'^Archived habits, 1 archived habit$'),
           );
@@ -800,5 +830,282 @@ void main() {
         check(vm.themePresetId).equals(kDefaultThemePresetId);
       },
     );
+
+    testWidgets('toggles end-of-day reminder, changes time via showTimePicker, '
+        'persists across restart, and cancels when turned off', (
+      WidgetTester tester,
+    ) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final FakeLocalStorageService storage = FakeLocalStorageService(
+        clock: _mondayClock,
+      );
+      final FakeReminderNotificationService reminders =
+          FakeReminderNotificationService(
+            permissionStatus: NotificationPermissionStatus.notDetermined,
+            permissionAfterRequest: NotificationPermissionStatus.granted,
+          );
+
+      await tester.pumpWidget(
+        DailyHabitsApp(
+          localStorageService: storage,
+          reminderNotificationService: reminders,
+          clock: _mondayClock,
+          initialLocation: Routes.settings,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Scroll to the End-of-day reminder card.
+      await tester.scrollUntilVisible(
+        find.text('End-of-day reminder'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      check(find.text('End-of-day reminder').evaluate()).isNotEmpty;
+      check(find.text('Off').evaluate()).isNotEmpty;
+      check(
+        find
+            .text("One daily reminder to finish recording today's habits.")
+            .evaluate(),
+      ).isNotEmpty;
+      check(find.textContaining('Change time').evaluate()).isEmpty;
+
+      // Toggle ON -> defaults to 8:00 PM (20:00), requests permission, and
+      // schedules reminder.
+      final Finder eodSwitch = find.widgetWithText(
+        SwitchListTile,
+        'End-of-day reminder',
+      );
+      await tester.ensureVisible(eodSwitch);
+      await tester.tap(eodSwitch);
+      await tester.pumpAndSettle();
+
+      check(find.text('8:00 PM').evaluate()).isNotEmpty;
+      final Finder changeTimeBtn = find.text('8:00 PM — Change time');
+      check(changeTimeBtn.evaluate()).isNotEmpty;
+      check(reminders.endOfDayReminder)
+          .equals(const HabitReminder(hour: 20, minute: 0));
+      check(reminders.syncEndOfDayCalls.last)
+          .equals(const HabitReminder(hour: 20, minute: 0));
+
+      // Open showTimePicker, switch to text input mode, enter 9:30 PM, and confirm.
+      await tester.ensureVisible(changeTimeBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(changeTimeBtn);
+      await tester.pumpAndSettle();
+
+      final Finder textModeToggle = find.byTooltip('Switch to text input mode');
+      check(textModeToggle.evaluate()).isNotEmpty;
+      await tester.tap(textModeToggle);
+      await tester.pumpAndSettle();
+
+      final Finder timeFields = find.byType(TextFormField);
+      check(timeFields.evaluate().length).equals(2);
+      await tester.enterText(timeFields.at(0), '9');
+      await tester.enterText(timeFields.at(1), '30');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      check(find.text('9:30 PM').evaluate()).isNotEmpty;
+      check(find.text('9:30 PM — Change time').evaluate()).isNotEmpty;
+      check(reminders.endOfDayReminder)
+          .equals(const HabitReminder(hour: 21, minute: 30));
+      check(reminders.syncEndOfDayCalls.last)
+          .equals(const HabitReminder(hour: 21, minute: 30));
+
+      // Opening showTimePicker and cancelling preserves 9:30 PM and /settings.
+      await tester.ensureVisible(find.text('9:30 PM — Change time'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('9:30 PM — Change time'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(SettingsScreen).evaluate()).isNotEmpty;
+      check(find.text('9:30 PM — Change time').evaluate()).isNotEmpty;
+      check(reminders.endOfDayReminder)
+          .equals(const HabitReminder(hour: 21, minute: 30));
+
+      // Cold restart against the same storage restores 9:30 PM.
+      final FakeReminderNotificationService restartedReminders =
+          FakeReminderNotificationService(
+            permissionStatus: NotificationPermissionStatus.granted,
+          );
+      await tester.pumpWidget(
+        DailyHabitsApp(
+          key: UniqueKey(),
+          localStorageService: storage,
+          reminderNotificationService: restartedReminders,
+          clock: _mondayClock,
+          initialLocation: Routes.settings,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('End-of-day reminder'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      check(find.text('9:30 PM').evaluate()).isNotEmpty;
+      check(find.text('9:30 PM — Change time').evaluate()).isNotEmpty;
+
+      // Toggle OFF -> shows 'Off', hides Change time button, and cancels OS reminder.
+      final Finder restartedSwitch = find.widgetWithText(
+        SwitchListTile,
+        'End-of-day reminder',
+      );
+      await tester.ensureVisible(restartedSwitch);
+      await tester.tap(restartedSwitch);
+      await tester.pumpAndSettle();
+
+      check(find.text('Off').evaluate()).isNotEmpty;
+      check(find.textContaining('Change time').evaluate()).isEmpty;
+      check(restartedReminders.endOfDayReminder).isNull;
+      check(restartedReminders.syncEndOfDayCalls.last).isNull;
+    });
+
+    testWidgets('shows denied notification helper text when end-of-day reminder is enabled, '
+        'hides card when unsupported, renders cleanly at 320px/200%, and surfaces '
+        'write failures', (WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      // 1. Denied permission helper text when enabled.
+      final FakeHabitRepository deniedRepo = FakeHabitRepository(
+        initialSettings: const HabitSettings(
+          notificationsPermissionPrompted: true,
+          endOfDayReminder: HabitReminder(hour: 20, minute: 0),
+        ),
+        clock: _mondayClock,
+      );
+      final FakeReminderNotificationService deniedReminders =
+          FakeReminderNotificationService(
+            permissionStatus: NotificationPermissionStatus.denied,
+          );
+      final SettingsViewModel deniedVm = SettingsViewModel(
+        habitRepository: deniedRepo,
+        reminderService: deniedReminders,
+        clock: _mondayClock,
+      );
+      addTearDown(() {
+        deniedVm.dispose();
+        deniedRepo.dispose();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: SettingsScreen(
+            viewModel: deniedVm,
+            onOpenArchivedHabits: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('End-of-day reminder'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      check(
+        find
+            .textContaining(
+              'Allow notifications above to receive your end-of-day reminder',
+            )
+            .evaluate(),
+      ).isNotEmpty;
+
+      // 2. Write failure surfaces SnackBar and leaves toggle enabled.
+      deniedRepo.nextErrorCode = DomainErrorCode.storageWriteFailed;
+      final Finder deniedSwitch = find.widgetWithText(
+        SwitchListTile,
+        'End-of-day reminder',
+      );
+      await tester.ensureVisible(deniedSwitch);
+      await tester.tap(deniedSwitch);
+      await tester.pumpAndSettle();
+      check(
+        find
+            .text('Could not save your changes right now. Please try again.')
+            .evaluate(),
+      ).isNotEmpty;
+      check(deniedVm.endOfDayReminderEnabled).isTrue;
+
+      // 3. 320x568 with 200% text scale renders enabled card with zero overflow.
+      tester.view.physicalSize = const Size(320, 568);
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 568),
+            textScaler: TextScaler.linear(2.0),
+          ),
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: SettingsScreen(
+              viewModel: deniedVm,
+              onOpenArchivedHabits: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('8:00 PM — Change time'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      check(tester.takeException()).isNull;
+
+      // 4. Unsupported reminders hides _EndOfDayReminderCard.
+      tester.view.physicalSize = const Size(390, 844);
+      final FakeHabitRepository unsupportedRepo = FakeHabitRepository(
+        clock: _mondayClock,
+      );
+      final SettingsViewModel unsupportedVm = SettingsViewModel(
+        habitRepository: unsupportedRepo,
+        reminderService: FakeReminderNotificationService(
+          permissionStatus: NotificationPermissionStatus.unsupported,
+        ),
+        clock: _mondayClock,
+      );
+      addTearDown(() {
+        unsupportedVm.dispose();
+        unsupportedRepo.dispose();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: SettingsScreen(
+            viewModel: unsupportedVm,
+            onOpenArchivedHabits: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      check(find.text('Local reminders unavailable').evaluate()).isNotEmpty;
+      check(find.text('End-of-day reminder').evaluate()).isEmpty;
+    });
   });
 }

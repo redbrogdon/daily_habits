@@ -7,8 +7,12 @@ import 'package:daily_habits/data/services/fake_reminder_notification_service.da
 import 'package:daily_habits/data/services/local_storage_service.dart';
 import 'package:daily_habits/data/services/reminder_notification_service.dart';
 import 'package:daily_habits/domain/models/habit.dart';
+import 'package:daily_habits/domain/models/habit_settings.dart';
 import 'package:daily_habits/domain/models/habit_today_status.dart';
 import 'package:daily_habits/domain/models/local_date.dart';
+import 'package:daily_habits/routing/routes.dart';
+import 'package:daily_habits/ui/habit_detail/view_models/habit_detail_view_model.dart';
+import 'package:daily_habits/ui/habit_detail/view_models/habit_form_view_model.dart';
 import 'package:daily_habits/utils/result.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -496,4 +500,380 @@ void main() {
       },
     );
   });
+
+  group('DailyHabitsApp — End-of-Day Reminder Lifecycle & Navigation', () {
+    testWidgets(
+      'forwards settings.endOfDayReminder to reconcileAll on startup and resume',
+      (WidgetTester tester) async {
+        DateTime currentNow = DateTime(2026, 6, 15, 9, 0);
+        final FakeLocalStorageService storage = FakeLocalStorageService(
+          clock: () => currentNow,
+        );
+        final LocalHabitRepository seedRepo = LocalHabitRepository(
+          storage: storage,
+          clock: () => currentNow,
+        );
+        try {
+          await seedRepo.load();
+          await seedRepo.createHabit(
+            const HabitDraft(
+              title: 'Morning stretch',
+              reminder: HabitReminder(hour: 8, minute: 0),
+            ),
+          );
+          await seedRepo.updateSettings(
+            const HabitSettings(
+              endOfDayReminder: HabitReminder(hour: 20, minute: 30),
+            ),
+          );
+        } finally {
+          seedRepo.dispose();
+        }
+
+        final LocalHabitRepository appRepo = LocalHabitRepository(
+          storage: storage,
+          clock: () => currentNow,
+        );
+        addTearDown(appRepo.dispose);
+
+        final FakeReminderNotificationService reminderService =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.granted,
+            );
+
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: storage,
+            habitRepository: appRepo,
+            reminderNotificationService: reminderService,
+            clock: () => currentNow,
+            themeMode: ThemeMode.light,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        check(reminderService.reconcileCallCount).equals(1);
+        check(reminderService.endOfDayReminder)
+            .equals(const HabitReminder(hour: 20, minute: 30));
+        final ScheduledTriggerRecord? initialTrigger =
+            reminderService.scheduledTriggers[kEndOfDayNotificationId];
+        check(initialTrigger).isNotNull();
+        check(initialTrigger!.hour).equals(20);
+        check(initialTrigger.minute).equals(30);
+        check(initialTrigger.title).equals(kEndOfDayReminderTitle);
+        check(initialTrigger.body).equals(kEndOfDayReminderBody);
+
+        // Update end-of-day reminder and advance past local midnight, then resume.
+        await appRepo.updateSettings(
+          appRepo.snapshot.value.settings.copyWith(
+            endOfDayReminder: const HabitReminder(hour: 21, minute: 15),
+          ),
+        );
+        currentNow = DateTime(2026, 6, 16, 7, 30);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+
+        check(reminderService.reconcileCallCount).equals(2);
+        check(reminderService.endOfDayReminder)
+            .equals(const HabitReminder(hour: 21, minute: 15));
+        final ScheduledTriggerRecord? resumedTrigger =
+            reminderService.scheduledTriggers[kEndOfDayNotificationId];
+        check(resumedTrigger).isNotNull();
+        check(resumedTrigger!.hour).equals(21);
+        check(resumedTrigger.minute).equals(15);
+
+        // Clearing endOfDayReminder and resuming cancels the scheduled slot.
+        await appRepo.updateSettings(
+          appRepo.snapshot.value.settings.copyWith(endOfDayReminder: null),
+        );
+        currentNow = DateTime(2026, 6, 17, 7, 30);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+
+        check(reminderService.reconcileCallCount).equals(3);
+        check(reminderService.endOfDayReminder).isNull;
+        check(
+          reminderService.scheduledTriggers.containsKey(
+            kEndOfDayNotificationId,
+          ),
+        ).isFalse;
+      },
+    );
+
+    testWidgets(
+      'navigates directly to Today when end-of-day reminder is tapped while '
+      'viewing Settings or Habit Detail',
+      (WidgetTester tester) async {
+        final FakeHabitRepository repo = FakeHabitRepository(
+          clock: _mondayMorning,
+          initialHabits: <Habit>[
+            Habit(
+              id: 'hab_eod_tap',
+              title: 'Journal',
+              note: '',
+              schedule: const HabitSchedule.daily(),
+              reminder: const HabitReminder(hour: 9, minute: 0),
+              sortOrder: 0,
+              isArchived: false,
+              createdAt: DateTime.utc(2026, 6, 1, 8, 0),
+              updatedAt: DateTime.utc(2026, 6, 1, 8, 0),
+              archivedAt: null,
+            ),
+          ],
+          initialSettings: const HabitSettings(
+            endOfDayReminder: HabitReminder(hour: 20, minute: 0),
+          ),
+        );
+        addTearDown(repo.dispose);
+
+        final FakeReminderNotificationService reminderService =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.granted,
+            );
+
+        // Start on Settings (/settings).
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: FakeLocalStorageService(clock: _mondayMorning),
+            habitRepository: repo,
+            reminderNotificationService: reminderService,
+            clock: _mondayMorning,
+            themeMode: ThemeMode.light,
+            initialLocation: Routes.settings,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        check(find.text('Appearance').evaluate()).isNotEmpty;
+        check(find.text('0 of 1 done').evaluate()).isEmpty;
+
+        // Tapping end-of-day reminder routes directly to Today (Routes.home).
+        reminderService.simulateEndOfDayReminderTap();
+        await tester.pumpAndSettle();
+
+        check(find.text('0 of 1 done').evaluate()).isNotEmpty;
+        check(find.text('Appearance').evaluate()).isEmpty;
+
+        // Open Habit Detail (/habits/:habitId), then tap end-of-day reminder.
+        await tester.tap(
+          find.bySemanticsLabel(RegExp(r'^View details for Journal')),
+        );
+        await tester.pumpAndSettle();
+        check(find.text('Current streak').evaluate()).isNotEmpty;
+        check(find.text('0 of 1 done').evaluate()).isEmpty;
+
+        reminderService.simulateEndOfDayReminderTap();
+        await tester.pumpAndSettle();
+
+        check(find.text('0 of 1 done').evaluate()).isNotEmpty;
+        check(find.text('Current streak').evaluate()).isEmpty;
+      },
+    );
+
+    testWidgets(
+      'navigates directly to Today on cold start when initialize fires '
+      'onEndOfDayReminderTap',
+      (WidgetTester tester) async {
+        final FakeHabitRepository repo = FakeHabitRepository(
+          clock: _mondayMorning,
+          initialHabits: <Habit>[
+            Habit(
+              id: 'hab_cold_eod',
+              title: 'Drink water',
+              note: '',
+              schedule: const HabitSchedule.daily(),
+              reminder: null,
+              sortOrder: 0,
+              isArchived: false,
+              createdAt: DateTime.utc(2026, 6, 1, 8, 0),
+              updatedAt: DateTime.utc(2026, 6, 1, 8, 0),
+              archivedAt: null,
+            ),
+          ],
+          initialSettings: const HabitSettings(
+            endOfDayReminder: HabitReminder(hour: 20, minute: 0),
+          ),
+        );
+        addTearDown(repo.dispose);
+
+        final _ColdStartEndOfDayReminderService reminderService =
+            _ColdStartEndOfDayReminderService(
+              FakeReminderNotificationService(
+                permissionStatus: NotificationPermissionStatus.granted,
+              ),
+            );
+
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: FakeLocalStorageService(clock: _mondayMorning),
+            habitRepository: repo,
+            reminderNotificationService: reminderService,
+            clock: _mondayMorning,
+            themeMode: ThemeMode.light,
+            initialLocation: Routes.habitDetail('hab_cold_eod'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        check(find.text('0 of 1 done').evaluate()).isNotEmpty;
+        check(find.text('Current streak').evaluate()).isEmpty;
+      },
+    );
+
+    test(
+      'HabitDetailViewModel and HabitFormViewModel preserve endOfDayReminder '
+      'across reconcileAll calls',
+      () async {
+        const HabitReminder eod = HabitReminder(hour: 21, minute: 45);
+        final Habit habit = Habit(
+          id: 'hab_vm_eod',
+          title: 'Evening reading',
+          note: '',
+          schedule: const HabitSchedule.daily(),
+          reminder: const HabitReminder(hour: 8, minute: 0),
+          sortOrder: 0,
+          isArchived: false,
+          createdAt: DateTime.utc(2026, 6, 1, 8, 0),
+          updatedAt: DateTime.utc(2026, 6, 1, 8, 0),
+          archivedAt: null,
+        );
+        final FakeHabitRepository repo = FakeHabitRepository(
+          clock: _mondayMorning,
+          initialHabits: <Habit>[habit],
+          initialSettings: const HabitSettings(endOfDayReminder: eod),
+        );
+        addTearDown(repo.dispose);
+
+        final FakeReminderNotificationService reminderService =
+            FakeReminderNotificationService(
+              permissionStatus: NotificationPermissionStatus.granted,
+            );
+
+        final HabitDetailViewModel detailVm = HabitDetailViewModel(
+          habitId: habit.id,
+          habitRepository: repo,
+          reminderService: reminderService,
+          clock: _mondayMorning,
+        );
+        addTearDown(detailVm.dispose);
+
+        await detailVm.recheckPermissionAndReconcile();
+        check(reminderService.reconcileCallCount).equals(1);
+        check(reminderService.endOfDayReminder).equals(eod);
+
+        final HabitFormViewModel formVm = HabitFormViewModel(
+          habitRepository: repo,
+          reminderService: reminderService,
+          habitId: habit.id,
+          clock: _mondayMorning,
+        );
+        addTearDown(formVm.dispose);
+
+        await formVm.recheckPermission();
+        check(reminderService.reconcileCallCount).equals(2);
+        check(reminderService.endOfDayReminder).equals(eod);
+      },
+    );
+  });
+}
+
+final class _ColdStartEndOfDayReminderService
+    implements ReminderNotificationService {
+  _ColdStartEndOfDayReminderService(this._inner);
+
+  final FakeReminderNotificationService _inner;
+
+  @override
+  Future<Result<void>> initialize({
+    void Function(String habitId)? onNotificationTap,
+    void Function()? onEndOfDayReminderTap,
+    void Function(String habitId)? onMarkHabitDone,
+    void Function(String habitId)? onSkipHabitToday,
+    void Function(String habitId)? onSnoozeHabit,
+    void Function()? onPendingNativeActions,
+  }) async {
+    final Result<void> result = await _inner.initialize(
+      onNotificationTap: onNotificationTap,
+      onEndOfDayReminderTap: onEndOfDayReminderTap,
+      onMarkHabitDone: onMarkHabitDone,
+      onSkipHabitToday: onSkipHabitToday,
+      onSnoozeHabit: onSnoozeHabit,
+      onPendingNativeActions: onPendingNativeActions,
+    );
+    onEndOfDayReminderTap?.call();
+    return result;
+  }
+
+  @override
+  Future<NotificationPermissionStatus> getPermissionStatus() =>
+      _inner.getPermissionStatus();
+
+  @override
+  Future<NotificationPermissionStatus> requestPermission() =>
+      _inner.requestPermission();
+
+  @override
+  Future<ExactAlarmPermissionStatus> getExactAlarmPermissionStatus() =>
+      _inner.getExactAlarmPermissionStatus();
+
+  @override
+  Future<ExactAlarmPermissionStatus> requestExactAlarmPermission() =>
+      _inner.requestExactAlarmPermission();
+
+  @override
+  Future<NotificationSyncOutcome> syncHabit(
+    Habit habit, {
+    bool isResolvedToday = false,
+    bool rearmIfPastToday = false,
+  }) => _inner.syncHabit(
+    habit,
+    isResolvedToday: isResolvedToday,
+    rearmIfPastToday: rearmIfPastToday,
+  );
+
+  @override
+  Future<Result<void>> cancelHabit(String habitId) =>
+      _inner.cancelHabit(habitId);
+
+  @override
+  Future<NotificationSyncOutcome> syncEndOfDayReminder(
+    HabitReminder? reminder,
+  ) => _inner.syncEndOfDayReminder(reminder);
+
+  @override
+  Future<NotificationSyncOutcome> reconcileAll(
+    List<Habit> habits, {
+    Set<String> resolvedTodayHabitIds = const <String>{},
+    HabitReminder? endOfDayReminder,
+  }) => _inner.reconcileAll(
+    habits,
+    resolvedTodayHabitIds: resolvedTodayHabitIds,
+    endOfDayReminder: endOfDayReminder,
+  );
+
+  @override
+  Future<Result<void>> snoozeHabit(Habit habit) => _inner.snoozeHabit(habit);
+
+  @override
+  Future<List<PendingNativeReminderAction>> getPendingNativeActions() =>
+      _inner.getPendingNativeActions();
+
+  @override
+  Future<Result<void>> acknowledgePendingNativeActions(
+    List<String> actionIds,
+  ) => _inner.acknowledgePendingNativeActions(actionIds);
+
+  @override
+  Future<String?> currentTimezoneIdentifier() =>
+      _inner.currentTimezoneIdentifier();
 }
