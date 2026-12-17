@@ -151,6 +151,19 @@ class HabitReminderChannelHandler(
         result.success(null)
     }
 
+    private fun parseEodHabits(rawList: List<*>?): List<EndOfDayHabitState> {
+        if (rawList == null) {
+            return emptyList()
+        }
+        val parsed = mutableListOf<EndOfDayHabitState>()
+        for (item in rawList) {
+            val map = item as? Map<*, *> ?: continue
+            val state = HabitReminderStore.parseDartEodHabitPayload(map) ?: continue
+            parsed.add(state)
+        }
+        return parsed
+    }
+
     private fun handleSyncEndOfDayReminder(call: MethodCall, result: MethodChannel.Result) {
         val args = call.arguments as? Map<*, *>
         if (args == null) {
@@ -170,20 +183,38 @@ class HabitReminderChannelHandler(
             parsed
         }
 
+        val parsedEodHabits = parseEodHabits(args["eodHabits"] as? List<*>)
+        HabitReminderStore.setEodHabits(context, parsedEodHabits)
+        val eodHabits = HabitReminderStore.getEodHabits(context)
+
         val notificationsAllowed = args["notificationsAllowed"] == true
         val nowEpochMs = (args["nowEpochMs"] as? Number)?.toLong()
             ?.takeIf { it > 0L }
             ?: System.currentTimeMillis()
+        val today = HabitReminderScheduleMath.localDateOf(nowEpochMs)
+        val hasUnresolvedToday = HabitReminderScheduleMath.hasUnresolvedHabitOnDate(
+            eodHabits = eodHabits,
+            date = today,
+        )
 
         HabitReminderStore.setEndOfDayReminder(context, config)
+        if (!notificationsAllowed || config == null || !hasUnresolvedToday) {
+            HabitReminderNotifier.cancelEndOfDayNotification(context)
+        }
 
-        val scheduledCount = if (notificationsAllowed && config != null) {
-            HabitReminderNotifier.ensureChannel(context)
-            val nextTriggerEpochMs = HabitReminderScheduleMath.computeNextDailyTriggerEpochMs(
+        val nextTriggerEpochMs = if (notificationsAllowed && config != null) {
+            HabitReminderScheduleMath.computeNextEndOfDayTriggerEpochMs(
                 hour = config.hour,
                 minute = config.minute,
                 nowEpochMs = nowEpochMs,
+                eodHabits = eodHabits,
             )
+        } else {
+            null
+        }
+
+        val scheduledCount = if (nextTriggerEpochMs != null) {
+            HabitReminderNotifier.ensureChannel(context)
             HabitReminderAlarmScheduler.scheduleEndOfDayAlarm(
                 context = context,
                 triggerAtEpochMs = nextTriggerEpochMs,
@@ -191,7 +222,6 @@ class HabitReminderChannelHandler(
             1
         } else {
             HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
-            HabitReminderNotifier.cancelEndOfDayNotification(context)
             0
         }
 
@@ -248,6 +278,20 @@ class HabitReminderChannelHandler(
             nowEpochMs = nowEpochMs,
         )
 
+        val parsedEodHabits = if (args.containsKey("eodHabits")) {
+            parseEodHabits(args["eodHabits"] as? List<*>)
+        } else {
+            mergedHabits.map { record ->
+                EndOfDayHabitState(
+                    id = record.id,
+                    weekdays = record.weekdays,
+                    resolvedDateIso = record.resolvedDateIso,
+                )
+            }
+        }
+        HabitReminderStore.setEodHabits(context, parsedEodHabits)
+        val eodHabits = HabitReminderStore.getEodHabits(context)
+
         for (prunedId in prunedIds) {
             HabitReminderAlarmScheduler.cancelAlarm(context, prunedId)
             HabitReminderNotifier.cancelNotification(context, prunedId)
@@ -284,21 +328,33 @@ class HabitReminderChannelHandler(
         }
 
         HabitReminderStore.setEndOfDayReminder(context, endOfDayConfig)
-        if (notificationsAllowed && endOfDayConfig != null) {
-            HabitReminderNotifier.ensureChannel(context)
-            val nextTriggerEpochMs = HabitReminderScheduleMath.computeNextDailyTriggerEpochMs(
+        val hasUnresolvedToday = HabitReminderScheduleMath.hasUnresolvedHabitOnDate(
+            eodHabits = eodHabits,
+            date = today,
+        )
+        if (!notificationsAllowed || endOfDayConfig == null || !hasUnresolvedToday) {
+            HabitReminderNotifier.cancelEndOfDayNotification(context)
+        }
+
+        val nextEodTriggerEpochMs = if (notificationsAllowed && endOfDayConfig != null) {
+            HabitReminderScheduleMath.computeNextEndOfDayTriggerEpochMs(
                 hour = endOfDayConfig.hour,
                 minute = endOfDayConfig.minute,
                 nowEpochMs = nowEpochMs,
+                eodHabits = eodHabits,
             )
+        } else {
+            null
+        }
+        if (nextEodTriggerEpochMs != null) {
+            HabitReminderNotifier.ensureChannel(context)
             HabitReminderAlarmScheduler.scheduleEndOfDayAlarm(
                 context = context,
-                triggerAtEpochMs = nextTriggerEpochMs,
+                triggerAtEpochMs = nextEodTriggerEpochMs,
             )
             scheduledCount += 1
         } else {
             HabitReminderAlarmScheduler.cancelEndOfDayAlarm(context)
-            HabitReminderNotifier.cancelEndOfDayNotification(context)
         }
 
         result.success(

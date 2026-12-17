@@ -17,6 +17,7 @@ import 'package:daily_habits/data/services/unsupported_reminder_notification_ser
 import 'package:daily_habits/domain/errors/domain_error.dart';
 import 'package:daily_habits/domain/models/habit.dart';
 import 'package:daily_habits/domain/models/habit_appearance.dart';
+import 'package:daily_habits/domain/models/habit_settings.dart';
 import 'package:daily_habits/domain/models/habit_today_status.dart';
 import 'package:daily_habits/domain/models/local_date.dart';
 import 'package:daily_habits/ui/habit_detail/view_models/habit_form_view_model.dart';
@@ -114,8 +115,14 @@ final class _ConcurrentTimezoneReminderService
 
   @override
   Future<NotificationSyncOutcome> syncEndOfDayReminder(
-    HabitReminder? reminder,
-  ) => _inner.syncEndOfDayReminder(reminder);
+    HabitReminder? reminder, {
+    List<Habit> activeHabits = const <Habit>[],
+    Set<String> resolvedTodayHabitIds = const <String>{},
+  }) => _inner.syncEndOfDayReminder(
+    reminder,
+    activeHabits: activeHabits,
+    resolvedTodayHabitIds: resolvedTodayHabitIds,
+  );
 
   @override
   Future<NotificationSyncOutcome> reconcileAll(
@@ -1622,6 +1629,237 @@ void main() {
     );
 
     test(
+      'enqueueBackgroundNotificationAction invokes onSyncIosEndOfDay on Done '
+      'and Skipped when enabled, re-syncs iOS EoD when last habit resolves, '
+      'isolates errors, and skips Snooze or disabled EoD',
+      () async {
+        final DateTime now = DateTime.utc(2026, 12, 7, 8, 5);
+        final FakeLocalStorageService storage = FakeLocalStorageService(
+          clock: () => now,
+        );
+        final _FakeFlutterLocalNotificationsPlugin plugin =
+            _FakeFlutterLocalNotificationsPlugin();
+        final FlutterLocalNotificationService iosService =
+            FlutterLocalNotificationService(
+              plugin: plugin,
+              iosSnoozeStore: IosReminderSnoozeStore(
+                preferences: _FakeSharedPrefs(),
+              ),
+              platformOverride: TargetPlatform.iOS,
+              timezoneProvider: () async => 'UTC',
+              permissionStatusProvider: () async =>
+                  NotificationPermissionStatus.granted,
+              clock: () => now,
+            );
+        await iosService.initialize();
+
+        final LocalHabitRepository seedRepo = LocalHabitRepository(
+          storage: storage,
+          clock: () => now,
+        );
+        late final Habit habitWithReminder;
+        late final Habit habitNoReminder;
+        const HabitReminder eodReminder = HabitReminder(hour: 20, minute: 0);
+        try {
+          await seedRepo.load();
+          habitWithReminder = (await seedRepo.createHabit(
+            const HabitDraft(
+              title: 'Morning stretch',
+              reminder: HabitReminder(hour: 8, minute: 0),
+            ),
+          ) as Ok<Habit>).value;
+          habitNoReminder = (await seedRepo.createHabit(
+            const HabitDraft(title: 'Evening journal'),
+          ) as Ok<Habit>).value;
+          await seedRepo.updateSettings(
+            const HabitSettings(endOfDayReminder: eodReminder),
+          );
+        } finally {
+          seedRepo.dispose();
+        }
+
+        // Seed today's EoD repeating slot before resolving habits.
+        await iosService.syncEndOfDayReminder(
+          eodReminder,
+          activeHabits: <Habit>[habitWithReminder, habitNoReminder],
+        );
+        check(plugin.matchComponentsById[kEndOfDayNotificationId])
+            .equals(DateTimeComponents.time);
+        check(plugin.scheduledDateById[kEndOfDayNotificationId]?.day).equals(7);
+
+        int eodSyncCount = 0;
+
+        // 1. Snooze must NOT invoke onSyncIosEndOfDay.
+        final Result<bool> snoozeResult =
+            await enqueueBackgroundNotificationAction(
+              response: NotificationResponse(
+                notificationResponseType:
+                    NotificationResponseType.selectedNotificationAction,
+                actionId: kNotificationActionSnooze,
+                payload: habitWithReminder.id,
+              ),
+              repositoryFactory: () =>
+                  LocalHabitRepository(storage: storage, clock: () => now),
+              clock: () => now,
+              onSyncIosEndOfDay: (_) async {
+                eodSyncCount += 1;
+              },
+            );
+        check(snoozeResult)
+            .isA<Ok<bool>>()
+            .has('value', (Ok<bool> r) => r.value)
+            .isTrue;
+        check(eodSyncCount).equals(0);
+
+        // 2. Resolving first habit via Skipped keeps EoD scheduled for today
+        // because habitNoReminder (with reminder: null) is still pending.
+        final LocalDate today = LocalDate.fromDateTime(now);
+        final Result<bool> skipFirst =
+            await enqueueBackgroundNotificationAction(
+              response: NotificationResponse(
+                notificationResponseType:
+                    NotificationResponseType.selectedNotificationAction,
+                actionId: kNotificationActionSkipToday,
+                payload: habitWithReminder.id,
+              ),
+              repositoryFactory: () =>
+                  LocalHabitRepository(storage: storage, clock: () => now),
+              clock: () => now,
+              onSyncIosEndOfDay: (HabitStoreSnapshot snap) async {
+                eodSyncCount += 1;
+                final Set<String> resolvedIds = <String>{
+                  for (final Habit h in snap.activeHabits)
+                    if (snap.statusOn(h.id, today) != HabitTodayStatus.pending)
+                      h.id,
+                };
+                await iosService.syncEndOfDayReminder(
+                  snap.settings.endOfDayReminder,
+                  activeHabits: snap.activeHabits,
+                  resolvedTodayHabitIds: resolvedIds,
+                );
+              },
+            );
+        check(skipFirst)
+            .isA<Ok<bool>>()
+            .has('value', (Ok<bool> r) => r.value)
+            .isTrue;
+        check(eodSyncCount).equals(1);
+        check(plugin.scheduledDateById[kEndOfDayNotificationId]?.day).equals(7);
+        check(plugin.matchComponentsById[kEndOfDayNotificationId])
+            .equals(DateTimeComponents.time);
+
+        // 3. Resolving last pending habit via Done re-syncs iOS EoD to a
+        // one-shot tomorrow trigger without DateTimeComponents.time.
+        final Result<bool> doneLast = await enqueueBackgroundNotificationAction(
+          response: NotificationResponse(
+            notificationResponseType:
+                NotificationResponseType.selectedNotificationAction,
+            actionId: kNotificationActionMarkDone,
+            payload: habitNoReminder.id,
+          ),
+          repositoryFactory: () =>
+              LocalHabitRepository(storage: storage, clock: () => now),
+          clock: () => now,
+          onSyncIosEndOfDay: (HabitStoreSnapshot snap) async {
+            eodSyncCount += 1;
+            final Set<String> resolvedIds = <String>{
+              for (final Habit h in snap.activeHabits)
+                if (snap.statusOn(h.id, today) != HabitTodayStatus.pending)
+                  h.id,
+            };
+            await iosService.syncEndOfDayReminder(
+              snap.settings.endOfDayReminder,
+              activeHabits: snap.activeHabits,
+              resolvedTodayHabitIds: resolvedIds,
+            );
+          },
+        );
+        check(doneLast)
+            .isA<Ok<bool>>()
+            .has('value', (Ok<bool> r) => r.value)
+            .isTrue;
+        check(eodSyncCount).equals(2);
+        check(plugin.scheduledDateById[kEndOfDayNotificationId]?.day).equals(8);
+        check(plugin.matchComponentsById[kEndOfDayNotificationId]).isNull;
+
+        // 4. Throwing inside onSyncIosEndOfDay is isolated from the DB write.
+        final LocalHabitRepository resetRepo = LocalHabitRepository(
+          storage: storage,
+          clock: () => now,
+        );
+        try {
+          await resetRepo.load();
+          await resetRepo.setCompletion(
+            habitId: habitNoReminder.id,
+            date: today,
+            isCompleted: false,
+          );
+        } finally {
+          resetRepo.dispose();
+        }
+
+        final Result<bool> isolatedError =
+            await enqueueBackgroundNotificationAction(
+              response: NotificationResponse(
+                notificationResponseType:
+                    NotificationResponseType.selectedNotificationAction,
+                actionId: kNotificationActionMarkDone,
+                payload: habitNoReminder.id,
+              ),
+              repositoryFactory: () =>
+                  LocalHabitRepository(storage: storage, clock: () => now),
+              clock: () => now,
+              onSyncIosEndOfDay: (_) async {
+                throw StateError('Simulated iOS EoD sync failure');
+              },
+            );
+        check(isolatedError)
+            .isA<Ok<bool>>()
+            .has('value', (Ok<bool> r) => r.value)
+            .isTrue;
+
+        // 5. Disabled endOfDayReminder skips onSyncIosEndOfDay.
+        final LocalHabitRepository disableRepo = LocalHabitRepository(
+          storage: storage,
+          clock: () => now,
+        );
+        try {
+          await disableRepo.load();
+          await disableRepo.setCompletion(
+            habitId: habitNoReminder.id,
+            date: today,
+            isCompleted: false,
+          );
+          await disableRepo.updateSettings(const HabitSettings());
+        } finally {
+          disableRepo.dispose();
+        }
+
+        int callsAfterDisable = 0;
+        final Result<bool> disabledRes =
+            await enqueueBackgroundNotificationAction(
+              response: NotificationResponse(
+                notificationResponseType:
+                    NotificationResponseType.selectedNotificationAction,
+                actionId: kNotificationActionMarkDone,
+                payload: habitNoReminder.id,
+              ),
+              repositoryFactory: () =>
+                  LocalHabitRepository(storage: storage, clock: () => now),
+              clock: () => now,
+              onSyncIosEndOfDay: (_) async {
+                callsAfterDisable += 1;
+              },
+            );
+        check(disabledRes)
+            .isA<Ok<bool>>()
+            .has('value', (Ok<bool> r) => r.value)
+            .isTrue;
+        check(callsAfterDisable).equals(0);
+      },
+    );
+
+    test(
       'MethodChannelAndroidReminderBridge validates wire payloads, parses '
       'pending actions strictly, and routes native callbacks safely',
       () async {
@@ -1823,14 +2061,14 @@ void main() {
       check(ios.presentList).equals(true);
     });
 
-    test('iOS syncEndOfDayReminder schedules daily repeating slot, cancels on '
-        'disable, respects 64-slot cap, and routes taps', () async {
+    test('iOS syncEndOfDayReminder schedules conditionally, cancels on disable '
+        'or zero active habits, respects 64-slot cap, and routes taps', () async {
       final _FakeFlutterLocalNotificationsPlugin plugin =
           _FakeFlutterLocalNotificationsPlugin();
       final _FakeSharedPrefs prefs = _FakeSharedPrefs();
       NotificationPermissionStatus permission =
           NotificationPermissionStatus.granted;
-      final DateTime now = DateTime.utc(2026, 12, 7, 19, 0);
+      final DateTime now = DateTime.utc(2026, 12, 7, 19, 0); // Monday
 
       final FlutterLocalNotificationService service =
           FlutterLocalNotificationService(
@@ -1851,9 +2089,36 @@ void main() {
         ),
       ).isA<Ok<void>>();
 
-      // 1. Enable end-of-day reminder at 20:30.
+      final Habit pendingDaily = _habitWithReminder(
+        id: 'hab_pending',
+        schedule: const HabitSchedule.daily(),
+        reminder: null,
+      );
+
+      // 0. Zero active habits (or archived-only) schedules 0 EoD slots.
+      final NotificationSyncOutcome emptyOutcome = await service
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 30),
+            activeHabits: <Habit>[
+              _habitWithReminder(
+                id: 'hab_archived',
+                schedule: const HabitSchedule.daily(),
+                isArchived: true,
+              ),
+            ],
+          );
+      check(emptyOutcome.permissionStatus)
+          .equals(NotificationPermissionStatus.granted);
+      check(emptyOutcome.scheduledTriggerCount).equals(0);
+      check(plugin.pendingById.containsKey(kEndOfDayNotificationId)).isFalse;
+
+      // 1. Enable end-of-day reminder at 20:30 with unresolved daily habit
+      // (even when habit.reminder == null).
       final NotificationSyncOutcome enabledOutcome = await service
-          .syncEndOfDayReminder(const HabitReminder(hour: 20, minute: 30));
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 30),
+            activeHabits: <Habit>[pendingDaily],
+          );
       check(enabledOutcome.permissionStatus)
           .equals(NotificationPermissionStatus.granted);
       check(enabledOutcome.scheduledTriggerCount).equals(1);
@@ -1878,6 +2143,46 @@ void main() {
       check(scheduledAt!.hour).equals(20);
       check(scheduledAt.minute).equals(30);
       check(scheduledAt.day).equals(7);
+
+      // 1b. All today's habits resolved before EoD -> schedules tomorrow one-shot
+      // without DateTimeComponents.time so iOS never fires a rogue trigger today.
+      final NotificationSyncOutcome allResolvedOutcome = await service
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 30),
+            activeHabits: <Habit>[pendingDaily],
+            resolvedTodayHabitIds: <String>{pendingDaily.id},
+          );
+      check(allResolvedOutcome.scheduledTriggerCount).equals(1);
+      check(plugin.scheduledDateById[kEndOfDayNotificationId]?.day).equals(8);
+      check(plugin.matchComponentsById[kEndOfDayNotificationId]).isNull;
+
+      // 1b-ii. Unresolving back to pending before EoD re-arms today's trigger.
+      final NotificationSyncOutcome rearmedOutcome = await service
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 30),
+            activeHabits: <Habit>[pendingDaily],
+            resolvedTodayHabitIds: const <String>{},
+          );
+      check(rearmedOutcome.scheduledTriggerCount).equals(1);
+      check(plugin.scheduledDateById[kEndOfDayNotificationId]?.day).equals(7);
+      check(plugin.matchComponentsById[kEndOfDayNotificationId])
+          .equals(DateTimeComponents.time);
+
+      // 1c. Specific-weekday habit NOT scheduled today (Monday = 1, habit is
+      // Tuesday = 2) -> skips today with one-shot on next scheduled day (Tue 8).
+      final Habit tuesdayHabit = _habitWithReminder(
+        id: 'hab_tue',
+        schedule: HabitSchedule.specificWeekdays(const <int>[2]),
+        reminder: null,
+      );
+      final NotificationSyncOutcome weekdaySkippedOutcome = await service
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 30),
+            activeHabits: <Habit>[tuesdayHabit],
+          );
+      check(weekdaySkippedOutcome.scheduledTriggerCount).equals(1);
+      check(plugin.scheduledDateById[kEndOfDayNotificationId]?.day).equals(8);
+      check(plugin.matchComponentsById[kEndOfDayNotificationId]).isNull;
 
       // 2. Tap routing: selectedNotification triggers onEndOfDayReminderTap;
       // selectedNotificationAction is ignored; habit taps still work.
@@ -1924,7 +2229,10 @@ void main() {
       }
       check(plugin.pendingById.length).equals(kIosMaxPendingNotifications);
       final NotificationSyncOutcome updateAtCap = await service
-          .syncEndOfDayReminder(const HabitReminder(hour: 21, minute: 0));
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 21, minute: 0),
+            activeHabits: <Habit>[pendingDaily],
+          );
       check(updateAtCap.scheduledTriggerCount).equals(1);
       check(plugin.scheduledDateById[kEndOfDayNotificationId]!.hour).equals(21);
 
@@ -1945,22 +2253,28 @@ void main() {
       );
       check(plugin.pendingById.length).equals(kIosMaxPendingNotifications);
       final NotificationSyncOutcome fullOutcome = await service
-          .syncEndOfDayReminder(const HabitReminder(hour: 20, minute: 0));
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 0),
+            activeHabits: <Habit>[pendingDaily],
+          );
       check(fullOutcome.scheduledTriggerCount).equals(0);
       check(plugin.pendingById.length).equals(kIosMaxPendingNotifications);
 
       // 6. Permission denied returns warning and leaves slot cancelled.
       permission = NotificationPermissionStatus.denied;
       final NotificationSyncOutcome deniedOutcome = await service
-          .syncEndOfDayReminder(const HabitReminder(hour: 20, minute: 0));
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 0),
+            activeHabits: <Habit>[pendingDaily],
+          );
       check(deniedOutcome.scheduledTriggerCount).equals(0);
       check(deniedOutcome.warning?.code)
           .equals(DomainErrorCode.notificationPermissionDenied);
       check(plugin.pendingById.containsKey(kEndOfDayNotificationId)).isFalse;
     });
 
-    test('iOS reconcileAll reserves 1 slot for endOfDayReminder within 64-slot '
-        'cap and schedules end-of-day with 0 habits', () async {
+    test('iOS reconcileAll schedules 0 EoD slots for 0 active habits and '
+        'reserves 1 slot when active habits exist', () async {
       final _FakeFlutterLocalNotificationsPlugin plugin =
           _FakeFlutterLocalNotificationsPlugin();
       final _FakeSharedPrefs prefs = _FakeSharedPrefs();
@@ -1978,16 +2292,37 @@ void main() {
           );
       await service.initialize();
 
-      // 1. With 0 habits and enabled end-of-day reminder -> 1 trigger scheduled.
+      // 1. With 0 active habits (or archived-only) and enabled EoD -> 0 slots.
       final NotificationSyncOutcome zeroHabits = await service.reconcileAll(
-        const <Habit>[],
+        <Habit>[
+          _habitWithReminder(
+            id: 'hab_archived',
+            schedule: const HabitSchedule.daily(),
+            isArchived: true,
+          ),
+        ],
         endOfDayReminder: const HabitReminder(hour: 20, minute: 0),
       );
-      check(zeroHabits.scheduledTriggerCount).equals(1);
-      check(plugin.pendingById.length).equals(1);
-      check(plugin.pendingById.containsKey(kEndOfDayNotificationId)).isTrue;
+      check(zeroHabits.scheduledTriggerCount).equals(0);
+      check(plugin.pendingById.length).equals(0);
+      check(plugin.pendingById.containsKey(kEndOfDayNotificationId)).isFalse;
 
-      // 2. With a daily habit (which would otherwise consume all 64 slots via
+      // 2. Active habit with reminder == null still reserves EoD slot.
+      final Habit noReminderHabit = _habitWithReminder(
+        id: 'hab_no_rem',
+        schedule: const HabitSchedule.daily(),
+        reminder: null,
+      );
+      final NotificationSyncOutcome noRemOutcome = await service.reconcileAll(
+        <Habit>[noReminderHabit],
+        endOfDayReminder: const HabitReminder(hour: 20, minute: 0),
+      );
+      check(noRemOutcome.scheduledTriggerCount).equals(1);
+      check(plugin.pendingById.containsKey(kEndOfDayNotificationId)).isTrue;
+      check(plugin.matchComponentsById[kEndOfDayNotificationId])
+          .equals(DateTimeComponents.time);
+
+      // 3. With a daily habit (which would otherwise consume all 64 slots via
       // nudges), end-of-day reserves 1 slot: 63 habit triggers + 1 end-of-day = 64.
       final Habit daily = _habitWithReminder(
         id: 'hab_daily',
@@ -2007,10 +2342,21 @@ void main() {
             .where((PendingNotificationRequest r) => r.payload == 'hab_daily')
             .length,
       ).equals(kIosMaxPendingNotifications - 1);
+
+      // 4. When all active habits are resolved today, reconcileAll schedules
+      // EoD for tomorrow as a one-shot without DateTimeComponents.time.
+      final NotificationSyncOutcome resolvedToday = await service.reconcileAll(
+        <Habit>[noReminderHabit],
+        resolvedTodayHabitIds: <String>{noReminderHabit.id},
+        endOfDayReminder: const HabitReminder(hour: 20, minute: 0),
+      );
+      check(resolvedToday.scheduledTriggerCount).equals(1);
+      check(plugin.scheduledDateById[kEndOfDayNotificationId]?.day).equals(8);
+      check(plugin.matchComponentsById[kEndOfDayNotificationId]).isNull;
     });
 
     test('Android FlutterLocalNotificationService & MethodChannelAndroidReminderBridge '
-        'sync, reconcile, and route end-of-day taps', () async {
+        'sync, reconcile, pass eodHabits payloads, and route end-of-day taps', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
 
       // 1. MethodChannelAndroidReminderBridge end-of-day wire contract.
@@ -2050,33 +2396,54 @@ void main() {
       check(init.initialTapEndOfDay).isTrue;
       check(init.initialTapHabitId).isNull;
 
+      const List<Map<String, Object?>> sampleEodHabits = <Map<String, Object?>>[
+        <String, Object?>{
+          'id': 'hab_1',
+          'weekdays': <int>[],
+          'resolvedDateIso': null,
+        },
+      ];
       final AndroidReminderSyncResult syncRes = await channelBridge
           .syncEndOfDayReminder(
             endOfDayPayload: const <String, Object?>{'hour': 20, 'minute': 0},
+            eodHabitPayloads: sampleEodHabits,
             notificationsAllowed: true,
             nowEpochMs: 1796648400000,
           );
       check(syncRes.scheduledCount).equals(1);
       check(calls.last.method).equals('syncEndOfDayReminder');
-      check((calls.last.arguments as Map<Object?, Object?>)['endOfDayReminder'])
-          .isNotNull();
+      final Map<Object?, Object?> syncArgs =
+          calls.last.arguments as Map<Object?, Object?>;
+      check(syncArgs['endOfDayReminder']).isNotNull();
+      check(syncArgs['eodHabits'])
+          .isA<List<Object?>>()
+          .deepEquals(sampleEodHabits);
 
       await channelBridge.syncEndOfDayReminder(
         endOfDayPayload: null,
         notificationsAllowed: true,
         nowEpochMs: 1796648400000,
       );
-      check((calls.last.arguments as Map<Object?, Object?>)['endOfDayReminder'])
-          .isNull;
+      final Map<Object?, Object?> clearedSyncArgs =
+          calls.last.arguments as Map<Object?, Object?>;
+      check(clearedSyncArgs['endOfDayReminder']).isNull;
+      check(clearedSyncArgs['eodHabits'])
+          .isA<List<Object?>>()
+          .deepEquals(const <Map<String, Object?>>[]);
 
       await channelBridge.reconcileAll(
         habitPayloads: const <Map<String, Object?>>[],
         endOfDayPayload: const <String, Object?>{'hour': 21, 'minute': 15},
+        eodHabitPayloads: sampleEodHabits,
         notificationsAllowed: true,
         nowEpochMs: 1796648400000,
       );
-      check((calls.last.arguments as Map<Object?, Object?>)['endOfDayReminder'])
-          .isNotNull();
+      final Map<Object?, Object?> reconcileArgs =
+          calls.last.arguments as Map<Object?, Object?>;
+      check(reconcileArgs['endOfDayReminder']).isNotNull();
+      check(reconcileArgs['eodHabits'])
+          .isA<List<Object?>>()
+          .deepEquals(sampleEodHabits);
 
       await channelBridge.reconcileAll(
         habitPayloads: const <Map<String, Object?>>[],
@@ -2088,6 +2455,9 @@ void main() {
           calls.last.arguments as Map<Object?, Object?>;
       check(clearedReconcileArgs.containsKey('endOfDayReminder')).isTrue;
       check(clearedReconcileArgs['endOfDayReminder']).isNull;
+      check(clearedReconcileArgs['eodHabits'])
+          .isA<List<Object?>>()
+          .deepEquals(const <Map<String, Object?>>[]);
 
       const StandardMethodCodec codec = StandardMethodCodec();
       await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -2131,8 +2501,37 @@ void main() {
       fakeBridge.simulateEndOfDayReminderTap();
       check(serviceEodTaps).equals(2);
 
-      final NotificationSyncOutcome androidSync = await androidService
+      // With 0 active habits, eodHabits is empty and FakeAndroidReminderBridge
+      // reports scheduledCount == 0.
+      final NotificationSyncOutcome androidEmptySync = await androidService
           .syncEndOfDayReminder(const HabitReminder(hour: 20, minute: 45));
+      check(androidEmptySync.scheduledTriggerCount).equals(0);
+      check(fakeBridge.eodHabits).isEmpty;
+
+      // Active habits include reminder == null, weekdays, resolved status, and
+      // exclude archived habits.
+      final Habit noRemDaily = _habitWithReminder(
+        id: 'hab_no_rem',
+        schedule: const HabitSchedule.daily(),
+        reminder: null,
+      );
+      final Habit weekdayResolved = _habitWithReminder(
+        id: 'hab_weekday',
+        schedule: HabitSchedule.specificWeekdays(const <int>[1, 3, 5]),
+        reminder: const HabitReminder(hour: 9, minute: 0),
+      );
+      final Habit archived = _habitWithReminder(
+        id: 'hab_archived',
+        schedule: const HabitSchedule.daily(),
+        isArchived: true,
+      );
+
+      final NotificationSyncOutcome androidSync = await androidService
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 45),
+            activeHabits: <Habit>[noRemDaily, weekdayResolved, archived],
+            resolvedTodayHabitIds: <String>{weekdayResolved.id},
+          );
       check(androidSync.scheduledTriggerCount).equals(1);
       check(fakeBridge.endOfDayPayload)
           .isNotNull()
@@ -2142,44 +2541,159 @@ void main() {
             'title': kEndOfDayReminderTitle,
             'body': kEndOfDayReminderBody,
           });
+      check(fakeBridge.eodHabits).deepEquals(<Map<String, Object?>>[
+        <String, Object?>{
+          'id': 'hab_no_rem',
+          'weekdays': const <int>[],
+          'resolvedDateIso': null,
+        },
+        <String, Object?>{
+          'id': 'hab_weekday',
+          'weekdays': <int>[1, 3, 5],
+          'resolvedDateIso': '2026-12-07',
+        },
+      ]);
 
-      await androidService.reconcileAll(
-        const <Habit>[],
-        endOfDayReminder: const HabitReminder(hour: 21, minute: 0),
-      );
+      final NotificationSyncOutcome androidReconcileEmpty = await androidService
+          .reconcileAll(
+            const <Habit>[],
+            endOfDayReminder: const HabitReminder(hour: 21, minute: 0),
+          );
+      check(androidReconcileEmpty.scheduledTriggerCount).equals(0);
+      check(fakeBridge.eodHabits).isEmpty;
       check(fakeBridge.endOfDayPayload?['hour']).equals(21);
       check(fakeBridge.endOfDayPayload?['minute']).equals(0);
 
+      final NotificationSyncOutcome androidReconcileWithHabit =
+          await androidService.reconcileAll(
+            <Habit>[noRemDaily, archived],
+            resolvedTodayHabitIds: const <String>{},
+            endOfDayReminder: const HabitReminder(hour: 21, minute: 30),
+          );
+      check(androidReconcileWithHabit.scheduledTriggerCount).equals(1);
+      check(fakeBridge.eodHabits).deepEquals(<Map<String, Object?>>[
+        <String, Object?>{
+          'id': 'hab_no_rem',
+          'weekdays': const <int>[],
+          'resolvedDateIso': null,
+        },
+      ]);
+
       await androidService.syncEndOfDayReminder(null);
       check(fakeBridge.endOfDayPayload).isNull;
+      check(fakeBridge.eodHabits).isEmpty;
+
+      // 3. Denied permission passes eodHabits but schedules 0 triggers and emits warning.
+      final FlutterLocalNotificationService androidDeniedService =
+          FlutterLocalNotificationService(
+            plugin: _FakeFlutterLocalNotificationsPlugin(),
+            androidBridge: fakeBridge,
+            iosSnoozeStore: IosReminderSnoozeStore(
+              preferences: _FakeSharedPrefs(),
+            ),
+            platformOverride: TargetPlatform.android,
+            timezoneProvider: () async => 'UTC',
+            permissionStatusProvider: () async =>
+                NotificationPermissionStatus.denied,
+            clock: () => DateTime.utc(2026, 12, 7, 10, 0),
+          );
+      final NotificationSyncOutcome deniedEod = await androidDeniedService
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 0),
+            activeHabits: <Habit>[noRemDaily],
+          );
+      check(deniedEod.scheduledTriggerCount).equals(0);
+      check(deniedEod.warning?.code)
+          .equals(DomainErrorCode.notificationPermissionDenied);
+      check(fakeBridge.eodHabits.length).equals(1);
     });
 
     test('FakeReminderNotificationService and UnsupportedReminderNotificationService '
-        'implement end-of-day contracts', () async {
+        'implement conditional end-of-day contracts', () async {
+      // 2026-12-07 is a Monday (ISO weekday 1).
+      final DateTime now = DateTime.utc(2026, 12, 7, 18, 0);
       final FakeReminderNotificationService fake =
-          FakeReminderNotificationService();
+          FakeReminderNotificationService(clock: () => now);
       int fakeTaps = 0;
       await fake.initialize(onEndOfDayReminderTap: () => fakeTaps += 1);
 
-      final NotificationSyncOutcome fakeSync = await fake.syncEndOfDayReminder(
+      // 1. 0 active habits -> preserves endOfDayReminder, schedules 0 triggers.
+      final NotificationSyncOutcome emptySync = await fake.syncEndOfDayReminder(
         const HabitReminder(hour: 20, minute: 15),
       );
-      check(fakeSync.scheduledTriggerCount).equals(1);
+      check(emptySync.scheduledTriggerCount).equals(0);
       check(fake.endOfDayReminder)
           .equals(const HabitReminder(hour: 20, minute: 15));
       check(fake.syncEndOfDayCalls.length).equals(1);
+      check(fake.syncEndOfDayEligibleCalls).deepEquals(<bool>[false]);
+      check(fake.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isFalse;
+
+      // 2. Unresolved active habit with reminder: null -> eligible & scheduled.
+      final Habit pendingNoRem = _habitWithReminder(
+        id: 'hab_pending_no_rem',
+        schedule: const HabitSchedule.daily(),
+        reminder: null,
+      );
+      final NotificationSyncOutcome eligibleSync = await fake
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 15),
+            activeHabits: <Habit>[pendingNoRem],
+          );
+      check(eligibleSync.scheduledTriggerCount).equals(1);
+      check(fake.syncEndOfDayEligibleCalls).deepEquals(<bool>[false, true]);
       check(fake.scheduledTriggers.containsKey(kEndOfDayNotificationId)).isTrue;
 
       fake.simulateEndOfDayReminderTap();
       check(fakeTaps).equals(1);
 
+      // 3. All resolved today -> removes EoD trigger while keeping setting.
+      final NotificationSyncOutcome allResolvedSync = await fake
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 15),
+            activeHabits: <Habit>[pendingNoRem],
+            resolvedTodayHabitIds: <String>{pendingNoRem.id},
+          );
+      check(allResolvedSync.scheduledTriggerCount).equals(0);
+      check(fake.syncEndOfDayEligibleCalls)
+          .deepEquals(<bool>[false, true, false]);
+      check(fake.endOfDayReminder)
+          .equals(const HabitReminder(hour: 20, minute: 15));
+      check(fake.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isFalse;
+
+      // 4. Unscheduled weekday habit today (Tuesday = 2 on Monday Dec 7) -> 0.
+      final Habit tuesdayHabit = _habitWithReminder(
+        id: 'hab_tuesday',
+        schedule: HabitSchedule.specificWeekdays(const <int>[2]),
+        reminder: null,
+      );
+      final NotificationSyncOutcome unscheduledSync = await fake
+          .syncEndOfDayReminder(
+            const HabitReminder(hour: 20, minute: 15),
+            activeHabits: <Habit>[tuesdayHabit],
+          );
+      check(unscheduledSync.scheduledTriggerCount).equals(0);
+      check(fake.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isFalse;
+
+      // 5. reconcileAll reflects unresolved active habits.
+      await fake.reconcileAll(<Habit>[
+        pendingNoRem,
+      ], endOfDayReminder: const HabitReminder(hour: 22, minute: 0));
+      check(fake.endOfDayReminder)
+          .equals(const HabitReminder(hour: 22, minute: 0));
+      check(fake.scheduledTriggers[kEndOfDayNotificationId]?.hour).equals(22);
+
       await fake.reconcileAll(
-        const <Habit>[],
+        <Habit>[pendingNoRem],
+        resolvedTodayHabitIds: <String>{pendingNoRem.id},
         endOfDayReminder: const HabitReminder(hour: 22, minute: 0),
       );
       check(fake.endOfDayReminder)
           .equals(const HabitReminder(hour: 22, minute: 0));
-      check(fake.scheduledTriggers[kEndOfDayNotificationId]?.hour).equals(22);
+      check(fake.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isFalse;
 
       await fake.syncEndOfDayReminder(null);
       check(fake.endOfDayReminder).isNull;

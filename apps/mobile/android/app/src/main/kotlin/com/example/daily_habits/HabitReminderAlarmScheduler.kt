@@ -185,15 +185,24 @@ object HabitReminderAlarmScheduler {
         }
         val endOfDay = HabitReminderStore.getEndOfDayReminder(context)
         if (endOfDay != null) {
-            val nextTriggerEpochMs = HabitReminderScheduleMath.computeNextDailyTriggerEpochMs(
-                hour = endOfDay.hour,
-                minute = endOfDay.minute,
-                nowEpochMs = nowEpochMs,
-            )
-            scheduleEndOfDayAlarm(
-                context = context,
-                triggerAtEpochMs = nextTriggerEpochMs,
-            )
+            val eodHabits = HabitReminderStore.getEodHabits(context)
+            val nextTriggerEpochMs =
+                HabitReminderScheduleMath.computeNextEndOfDayTriggerEpochMs(
+                    hour = endOfDay.hour,
+                    minute = endOfDay.minute,
+                    nowEpochMs = nowEpochMs,
+                    eodHabits = eodHabits,
+                )
+            if (nextTriggerEpochMs != null) {
+                scheduleEndOfDayAlarm(
+                    context = context,
+                    triggerAtEpochMs = nextTriggerEpochMs,
+                )
+            } else {
+                cancelEndOfDayAlarm(context)
+            }
+        } else {
+            cancelEndOfDayAlarm(context)
         }
     }
 }

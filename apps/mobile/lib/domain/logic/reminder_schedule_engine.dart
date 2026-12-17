@@ -844,29 +844,88 @@ abstract final class ReminderScheduleEngine {
         : null;
   }
 
-  /// Computes the next wall-clock trigger timestamp in UTC epoch milliseconds
-  /// for a daily reminder at ([hour], [minute]) relative to [nowEpochMs].
+  /// Returns `true` if at least one active (`!isArchived`) habit in [habits] is
+  /// scheduled on [date] and is not present in [resolvedDateHabitIds].
+  static bool hasUnresolvedHabitsOnDate({
+    required List<Habit> habits,
+    required LocalDate date,
+    required Set<String> resolvedDateHabitIds,
+  }) {
+    for (final Habit habit in habits) {
+      if (habit.isArchived) {
+        continue;
+      }
+      if (!habit.schedule.isScheduledOn(date)) {
+        continue;
+      }
+      if (!resolvedDateHabitIds.contains(habit.id)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Computes the conditional iOS End-of-Day notification trigger and whether
+  /// it may use `DateTimeComponents.time` (`repeatsDaily`).
   ///
-  /// Returns today's wall-clock timestamp if `nowEpochMs < baseTodayEpochMs`,
-  /// otherwise tomorrow's wall-clock timestamp.
-  static int computeNextDailyTriggerEpochMs({
+  /// Returns `null` when [activeHabits] contains zero non-archived habits.
+  /// Sets `repeatsDaily` to `false` whenever `!hasUnresolvedToday` and
+  /// `nowEpochMs < baseTodayEpochMs` so iOS `DateTimeComponents.time` never
+  /// fires a rogue trigger today.
+  static ({int triggerAtEpochMs, bool repeatsDaily})?
+  computeIosEndOfDayTrigger({
     required int hour,
     required int minute,
     required int nowEpochMs,
+    required List<Habit> activeHabits,
+    required Set<String> resolvedTodayHabitIds,
     LocalWallClockEpochMsBuilder wallClockEpochMs =
         defaultLocalWallClockEpochMs,
     LocalDateEpochExtractor localDateOf = defaultLocalDateOfEpochMs,
   }) {
+    final List<Habit> active = <Habit>[
+      for (final Habit habit in activeHabits)
+        if (!habit.isArchived) habit,
+    ];
+    if (active.isEmpty) {
+      return null;
+    }
+
     final LocalDate today = localDateOf(nowEpochMs);
     final int baseTodayEpochMs = wallClockEpochMs(
       date: today,
       hour: hour,
       minute: minute,
     );
-    if (nowEpochMs < baseTodayEpochMs) {
-      return baseTodayEpochMs;
+    final bool hasDailyActive = active.any(
+      (Habit h) => h.schedule.frequency == HabitFrequency.daily,
+    );
+    final bool hasUnresolvedToday = hasUnresolvedHabitsOnDate(
+      habits: active,
+      date: today,
+      resolvedDateHabitIds: resolvedTodayHabitIds,
+    );
+
+    if (hasUnresolvedToday && nowEpochMs < baseTodayEpochMs) {
+      return (triggerAtEpochMs: baseTodayEpochMs, repeatsDaily: hasDailyActive);
     }
-    return wallClockEpochMs(date: today.addDays(1), hour: hour, minute: minute);
+
+    LocalDate nextDate = today.addDays(1);
+    for (int offset = 1; offset <= 7; offset++) {
+      final LocalDate candidate = today.addDays(offset);
+      if (active.any((Habit h) => h.schedule.isScheduledOn(candidate))) {
+        nextDate = candidate;
+        break;
+      }
+    }
+    return (
+      triggerAtEpochMs: wallClockEpochMs(
+        date: nextDate,
+        hour: hour,
+        minute: minute,
+      ),
+      repeatsDaily: hasDailyActive && nowEpochMs >= baseTodayEpochMs,
+    );
   }
 
   /// Evaluates an incoming daily end-of-day alarm fire at [nowEpochMs].
@@ -874,13 +933,16 @@ abstract final class ReminderScheduleEngine {
   /// When firing earlier than [kTriggerEarlyToleranceMs] before today's base
   /// wall-clock time (e.g., delayed yesterday alarm past midnight or clock
   /// moved backward), suppresses delivery (`shouldNotify: false`) and re-arms
-  /// today's base timestamp. Otherwise notifies once (`shouldNotify: true`)
-  /// and arms tomorrow's base timestamp with zero follow-up nudges or snooze.
+  /// today's base timestamp if [hasUnresolvedToday] is `true`, or tomorrow's
+  /// base timestamp if [hasUnresolvedToday] is `false`. At or after today's
+  /// wall-clock window, notifies once iff [hasUnresolvedToday] is `true` and
+  /// arms tomorrow's base timestamp.
   static ({bool shouldNotify, int nextTriggerEpochMs})
   evaluateEndOfDayAlarmFire({
     required int hour,
     required int minute,
     required int nowEpochMs,
+    bool hasUnresolvedToday = true,
     LocalWallClockEpochMsBuilder wallClockEpochMs =
         defaultLocalWallClockEpochMs,
     LocalDateEpochExtractor localDateOf = defaultLocalDateOfEpochMs,
@@ -891,16 +953,22 @@ abstract final class ReminderScheduleEngine {
       hour: hour,
       minute: minute,
     );
+    final int tomorrowBaseEpochMs = wallClockEpochMs(
+      date: today.addDays(1),
+      hour: hour,
+      minute: minute,
+    );
     if (nowEpochMs + kTriggerEarlyToleranceMs < baseTodayEpochMs) {
-      return (shouldNotify: false, nextTriggerEpochMs: baseTodayEpochMs);
+      return (
+        shouldNotify: false,
+        nextTriggerEpochMs: hasUnresolvedToday
+            ? baseTodayEpochMs
+            : tomorrowBaseEpochMs,
+      );
     }
     return (
-      shouldNotify: true,
-      nextTriggerEpochMs: wallClockEpochMs(
-        date: today.addDays(1),
-        hour: hour,
-        minute: minute,
-      ),
+      shouldNotify: hasUnresolvedToday,
+      nextTriggerEpochMs: tomorrowBaseEpochMs,
     );
   }
 

@@ -2,7 +2,9 @@ import 'package:checks/checks.dart';
 import 'package:daily_habits/data/repositories/fake_habit_repository.dart';
 import 'package:daily_habits/data/repositories/habit_repository.dart';
 import 'package:daily_habits/data/services/fake_reminder_notification_service.dart';
+import 'package:daily_habits/data/services/reminder_notification_service.dart';
 import 'package:daily_habits/domain/models/habit.dart';
+import 'package:daily_habits/domain/models/habit_settings.dart';
 import 'package:daily_habits/domain/models/habit_today_status.dart';
 import 'package:daily_habits/domain/models/local_date.dart';
 import 'package:daily_habits/ui/history/view_models/history_view_model.dart';
@@ -75,6 +77,92 @@ void main() {
         previousStatus: HabitTodayStatus.completed,
       );
       check(reminders.syncCalls.length).equals(2);
+    });
+
+    test('cancels EoD when reminder == null habit is completed today, re-arms '
+        'when unchecked or undone, and ignores past-date edits', () async {
+      final Habit habit = Habit(
+        id: 'h_hist_no_rem',
+        title: 'Stretch',
+        note: '',
+        schedule: const HabitSchedule.daily(),
+        reminder: null,
+        sortOrder: 0,
+        isArchived: false,
+        createdAt: DateTime.utc(2026, 6, 1, 8, 0),
+        updatedAt: DateTime.utc(2026, 6, 1, 8, 0),
+        archivedAt: null,
+      );
+      final FakeHabitRepository repo = FakeHabitRepository(
+        initialHabits: <Habit>[habit],
+        initialSettings: const HabitSettings(
+          endOfDayReminder: HabitReminder(hour: 20, minute: 0),
+        ),
+        clock: _mondayClock,
+      );
+      final FakeReminderNotificationService reminders =
+          FakeReminderNotificationService(clock: _mondayClock);
+      final HistoryViewModel vm = HistoryViewModel(
+        habitRepository: repo,
+        reminderService: reminders,
+        clock: _mondayClock,
+      );
+      addTearDown(() {
+        vm.dispose();
+        repo.dispose();
+      });
+
+      // Completing today's reminder == null habit cancels EoD trigger.
+      await vm.toggleHabitOnSelectedDate('h_hist_no_rem');
+      check(reminders.syncCalls).isEmpty;
+      check(reminders.syncEndOfDayCalls.length).equals(1);
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isFalse;
+
+      // Undo back to pending re-arms EoD trigger.
+      await vm.restoreHabitStatusOnDate(
+        habitId: 'h_hist_no_rem',
+        date: _monday,
+        previousStatus: HabitTodayStatus.pending,
+      );
+      check(reminders.syncEndOfDayCalls.length).equals(2);
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isTrue;
+
+      // Explicit setHabitOnDate on today toggles EoD off then on.
+      await vm.setHabitOnDate(
+        habitId: 'h_hist_no_rem',
+        date: _monday,
+        isCompleted: true,
+      );
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isFalse;
+
+      await vm.setHabitOnDate(
+        habitId: 'h_hist_no_rem',
+        date: _monday,
+        isCompleted: false,
+      );
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isTrue;
+
+      // Past-date edits on Sunday do not call syncEndOfDayReminder.
+      final int eodCallsBeforePast = reminders.syncEndOfDayCalls.length;
+      vm.selectDate(_sunday);
+      await vm.toggleHabitOnSelectedDate('h_hist_no_rem');
+      await vm.setHabitOnDate(
+        habitId: 'h_hist_no_rem',
+        date: _sunday,
+        isCompleted: false,
+      );
+      await vm.restoreHabitStatusOnDate(
+        habitId: 'h_hist_no_rem',
+        date: _sunday,
+        previousStatus: HabitTodayStatus.completed,
+      );
+      check(reminders.syncEndOfDayCalls.length).equals(eodCallsBeforePast);
+      check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+          .isTrue;
     });
   });
 

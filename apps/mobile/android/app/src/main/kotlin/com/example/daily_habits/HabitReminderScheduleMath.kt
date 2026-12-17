@@ -41,7 +41,7 @@ data class SnoozeActionDecision(
  */
 data class EndOfDayFireDecision(
     val shouldNotify: Boolean,
-    val nextTriggerEpochMs: Long,
+    val nextTriggerEpochMs: Long?,
 )
 
 /**
@@ -353,27 +353,54 @@ object HabitReminderScheduleMath {
     }
 
     /**
-     * Computes the next wall-clock trigger timestamp in UTC epoch milliseconds
-     * for a daily reminder at ([hour], [minute]) relative to [nowEpochMs].
-     *
-     * Returns today's wall-clock timestamp if `nowEpochMs < baseTodayEpochMs`,
-     * otherwise tomorrow's wall-clock timestamp.
+     * Returns `true` if any active habit in [eodHabits] is scheduled on [date]
+     * and has not been resolved on that date.
      */
-    fun computeNextDailyTriggerEpochMs(
+    fun hasUnresolvedHabitOnDate(
+        eodHabits: List<EndOfDayHabitState>,
+        date: LocalDate,
+    ): Boolean {
+        val dateIso = date.toString()
+        return eodHabits.any { item ->
+            isScheduledOn(item.weekdays, date) && item.resolvedDateIso != dateIso
+        }
+    }
+
+    /**
+     * Computes the next conditional end-of-day trigger timestamp in UTC epoch
+     * milliseconds at ([hour], [minute]) relative to [nowEpochMs], or `null`
+     * when [eodHabits] is empty.
+     */
+    fun computeNextEndOfDayTriggerEpochMs(
         hour: Int,
         minute: Int,
         nowEpochMs: Long,
+        eodHabits: List<EndOfDayHabitState>,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Long {
+    ): Long? {
+        if (eodHabits.isEmpty()) {
+            return null
+        }
         val today = localDateOf(nowEpochMs, zoneId)
-        val baseTodayEpochMs = wallClockEpochMs(
+        val baseToday = wallClockEpochMs(
             date = today,
             hour = hour,
             minute = minute,
             zoneId = zoneId,
         )
-        if (nowEpochMs < baseTodayEpochMs) {
-            return baseTodayEpochMs
+        if (nowEpochMs < baseToday && hasUnresolvedHabitOnDate(eodHabits, today)) {
+            return baseToday
+        }
+        for (offset in 1..7) {
+            val candidateDate = today.plusDays(offset.toLong())
+            if (eodHabits.any { isScheduledOn(it.weekdays, candidateDate) }) {
+                return wallClockEpochMs(
+                    date = candidateDate,
+                    hour = hour,
+                    minute = minute,
+                    zoneId = zoneId,
+                )
+            }
         }
         return wallClockEpochMs(
             date = today.plusDays(1L),
@@ -388,13 +415,17 @@ object HabitReminderScheduleMath {
      *
      * When firing earlier than [TRIGGER_EARLY_TOLERANCE_MS] before today's base
      * wall-clock time, suppresses delivery (`shouldNotify = false`) and re-arms
-     * today's base timestamp. Otherwise notifies once (`shouldNotify = true`)
-     * and arms tomorrow's base timestamp with zero follow-up nudges or snooze.
+     * today's base timestamp when [hasUnresolvedToday] is `true` (or skips to
+     * the next eligible scheduled day otherwise). At or after today's window,
+     * notifies iff [hasUnresolvedToday] is `true` and chains the next eligible
+     * scheduled day (`null` if [eodHabits] is empty).
      */
     fun evaluateEndOfDayAlarmFire(
         hour: Int,
         minute: Int,
         nowEpochMs: Long,
+        hasUnresolvedToday: Boolean,
+        eodHabits: List<EndOfDayHabitState> = emptyList(),
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): EndOfDayFireDecision {
         val today = localDateOf(nowEpochMs, zoneId)
@@ -405,17 +436,29 @@ object HabitReminderScheduleMath {
             zoneId = zoneId,
         )
         if (nowEpochMs + TRIGGER_EARLY_TOLERANCE_MS < baseTodayEpochMs) {
+            val nextEpochMs = if (hasUnresolvedToday) {
+                baseTodayEpochMs
+            } else {
+                computeNextEndOfDayTriggerEpochMs(
+                    hour = hour,
+                    minute = minute,
+                    nowEpochMs = baseTodayEpochMs + 1L,
+                    eodHabits = eodHabits,
+                    zoneId = zoneId,
+                )
+            }
             return EndOfDayFireDecision(
                 shouldNotify = false,
-                nextTriggerEpochMs = baseTodayEpochMs,
+                nextTriggerEpochMs = nextEpochMs,
             )
         }
         return EndOfDayFireDecision(
-            shouldNotify = true,
-            nextTriggerEpochMs = wallClockEpochMs(
-                date = today.plusDays(1L),
+            shouldNotify = hasUnresolvedToday,
+            nextTriggerEpochMs = computeNextEndOfDayTriggerEpochMs(
                 hour = hour,
                 minute = minute,
+                nowEpochMs = baseTodayEpochMs + 1L,
+                eodHabits = eodHabits,
                 zoneId = zoneId,
             ),
         )

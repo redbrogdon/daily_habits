@@ -222,8 +222,13 @@ abstract interface class ReminderNotificationService {
   /// Cancels all active notifications and pending alarms/nudges for [habitId].
   Future<Result<void>> cancelHabit(String habitId);
 
-  /// Syncs the optional single daily end-of-day reminder (`null` cancels it).
-  Future<NotificationSyncOutcome> syncEndOfDayReminder(HabitReminder? reminder);
+  /// Syncs the optional single daily end-of-day reminder (`null` cancels it)
+  /// conditionally against [activeHabits] and [resolvedTodayHabitIds].
+  Future<NotificationSyncOutcome> syncEndOfDayReminder(
+    HabitReminder? reminder, {
+    List<Habit> activeHabits = const <Habit>[],
+    Set<String> resolvedTodayHabitIds = const <String>{},
+  });
 
   /// Reconciles all active reminders against [habits], [resolvedTodayHabitIds],
   /// and optional [endOfDayReminder], cancelling orphaned

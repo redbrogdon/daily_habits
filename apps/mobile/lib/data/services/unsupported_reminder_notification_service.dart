@@ -67,8 +67,10 @@ final class UnsupportedReminderNotificationService
 
   @override
   Future<NotificationSyncOutcome> syncEndOfDayReminder(
-    HabitReminder? reminder,
-  ) async {
+    HabitReminder? reminder, {
+    List<Habit> activeHabits = const <Habit>[],
+    Set<String> resolvedTodayHabitIds = const <String>{},
+  }) async {
     return NotificationSyncOutcome(
       permissionStatus: NotificationPermissionStatus.unsupported,
       scheduledTriggerCount: 0,

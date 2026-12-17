@@ -46,6 +46,16 @@ data class EndOfDayReminderConfig(
 )
 
 /**
+ * Minimal active-habit schedule and today-resolution state persisted in
+ * `daily_habits_native_reminders` for conditional end-of-day evaluation.
+ */
+data class EndOfDayHabitState(
+    val id: String,
+    val weekdays: List<Int>,
+    val resolvedDateIso: String? = null,
+)
+
+/**
  * `@Synchronized` ephemeral native reminder store backed by `MODE_PRIVATE`
  * `SharedPreferences` (`daily_habits_native_reminders`).
  *
@@ -55,6 +65,9 @@ data class EndOfDayReminderConfig(
  * deduplication.
  */
 object HabitReminderStore {
+    /** SharedPreferences key persisting active habits for conditional EoD evaluation. */
+    const val KEY_EOD_HABITS_JSON = "eod_habits_json"
+
     private const val PREFS_NAME = "daily_habits_native_reminders"
     private const val KEY_HABITS_JSON = "habits_json"
     private const val KEY_PENDING_ACTIONS_JSON = "pending_actions_json"
@@ -302,6 +315,119 @@ object HabitReminderStore {
             return null
         }
         return EndOfDayReminderConfig(hour = hour, minute = minute)
+    }
+
+    /**
+     * Returns all validated active habit states persisted natively for
+     * conditional end-of-day evaluation.
+     */
+    @Synchronized
+    fun getEodHabits(context: Context): List<EndOfDayHabitState> {
+        return readEodHabitsLocked(prefs(context))
+    }
+
+    /**
+     * Replaces the persisted active-habit list for conditional end-of-day
+     * evaluation, enforcing strict validation, deduplication, and `200`-habit
+     * and `512 KiB` caps.
+     */
+    @Synchronized
+    fun setEodHabits(context: Context, habits: List<EndOfDayHabitState>) {
+        val sp = prefs(context)
+        val sanitized = mutableListOf<EndOfDayHabitState>()
+        val seenIds = mutableSetOf<String>()
+        for (item in habits) {
+            if (sanitized.size >= MAX_HABITS) {
+                break
+            }
+            if (!HabitReminderIds.isValidHabitId(item.id)) {
+                continue
+            }
+            if (!seenIds.add(item.id)) {
+                continue
+            }
+            if (item.weekdays.any { it !in 1..7 }) {
+                continue
+            }
+            val sortedWeekdays = item.weekdays.distinct().sorted()
+            if (sortedWeekdays.size != item.weekdays.size) {
+                continue
+            }
+            val resolvedDateIso =
+                if (item.resolvedDateIso != null &&
+                    HabitReminderScheduleMath.isValidIsoDate(item.resolvedDateIso)
+                ) {
+                    item.resolvedDateIso
+                } else {
+                    null
+                }
+            sanitized.add(
+                EndOfDayHabitState(
+                    id = item.id,
+                    weekdays = sortedWeekdays,
+                    resolvedDateIso = resolvedDateIso,
+                ),
+            )
+        }
+        writeEodHabitsLocked(sp, sanitized)
+    }
+
+    /**
+     * Marks [habitId] as resolved on [dateIso] inside the persisted EoD habit
+     * list when present and valid.
+     */
+    @Synchronized
+    fun markEodHabitResolvedOnDate(context: Context, habitId: String, dateIso: String) {
+        if (!HabitReminderIds.isValidHabitId(habitId) ||
+            !HabitReminderScheduleMath.isValidIsoDate(dateIso)
+        ) {
+            return
+        }
+        val sp = prefs(context)
+        val current = readEodHabitsLocked(sp).toMutableList()
+        val index = current.indexOfFirst { it.id == habitId }
+        if (index < 0 || current[index].resolvedDateIso == dateIso) {
+            return
+        }
+        current[index] = current[index].copy(resolvedDateIso = dateIso)
+        writeEodHabitsLocked(sp, current)
+    }
+
+    /**
+     * Parses and validates a single EoD habit state payload map received from Dart.
+     */
+    fun parseDartEodHabitPayload(raw: Map<*, *>): EndOfDayHabitState? {
+        val id = raw["id"] as? String ?: return null
+        if (!HabitReminderIds.isValidHabitId(id)) {
+            return null
+        }
+        val rawWeekdays = raw["weekdays"] as? List<*> ?: return null
+        val weekdays = mutableListOf<Int>()
+        for (item in rawWeekdays) {
+            val day = (item as? Number)?.toInt() ?: return null
+            if (day !in 1..7) {
+                return null
+            }
+            weekdays.add(day)
+        }
+        val sortedWeekdays = weekdays.distinct().sorted()
+        if (sortedWeekdays.size != weekdays.size) {
+            return null
+        }
+
+        val rawResolved = raw["resolvedDateIso"] as? String
+        val resolvedDateIso =
+            if (rawResolved != null && HabitReminderScheduleMath.isValidIsoDate(rawResolved)) {
+                rawResolved
+            } else {
+                null
+            }
+
+        return EndOfDayHabitState(
+            id = id,
+            weekdays = sortedWeekdays,
+            resolvedDateIso = resolvedDateIso,
+        )
     }
 
     /**
@@ -654,6 +780,94 @@ object HabitReminderStore {
         } catch (_: Exception) {
             sp.edit().remove(KEY_END_OF_DAY_JSON).commit()
             null
+        }
+    }
+
+    private fun readEodHabitsLocked(sp: SharedPreferences): List<EndOfDayHabitState> {
+        return try {
+            val raw = sp.getString(KEY_EOD_HABITS_JSON, null) ?: return emptyList()
+            if (raw.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
+                sp.edit().remove(KEY_EOD_HABITS_JSON).commit()
+                return emptyList()
+            }
+            val root = JSONObject(raw)
+            if (root.optInt("schemaVersion", -1) != SCHEMA_VERSION) {
+                sp.edit().remove(KEY_EOD_HABITS_JSON).commit()
+                return emptyList()
+            }
+            val array = root.optJSONArray("habits") ?: run {
+                sp.edit().remove(KEY_EOD_HABITS_JSON).commit()
+                return emptyList()
+            }
+            val result = mutableListOf<EndOfDayHabitState>()
+            val seenIds = mutableSetOf<String>()
+            for (i in 0 until array.length()) {
+                if (result.size >= MAX_HABITS) {
+                    break
+                }
+                val obj = array.optJSONObject(i) ?: continue
+                val record = parseStoredEodHabit(obj) ?: continue
+                if (seenIds.add(record.id)) {
+                    result.add(record)
+                }
+            }
+            result
+        } catch (_: Exception) {
+            sp.edit().remove(KEY_EOD_HABITS_JSON).commit()
+            emptyList()
+        }
+    }
+
+    private fun parseStoredEodHabit(obj: JSONObject): EndOfDayHabitState? {
+        val id = obj.optString("id", "")
+        if (!HabitReminderIds.isValidHabitId(id)) {
+            return null
+        }
+        val weekdaysJson = obj.optJSONArray("weekdays") ?: return null
+        val weekdays = mutableListOf<Int>()
+        for (i in 0 until weekdaysJson.length()) {
+            val day = weekdaysJson.optInt(i, -1)
+            if (day !in 1..7) {
+                return null
+            }
+            weekdays.add(day)
+        }
+        val distinctWeekdays = weekdays.distinct().sorted()
+        if (distinctWeekdays.size != weekdays.size) {
+            return null
+        }
+        val resolvedDateIso = optValidIsoDate(obj, "resolvedDateIso")
+        return EndOfDayHabitState(
+            id = id,
+            weekdays = distinctWeekdays,
+            resolvedDateIso = resolvedDateIso,
+        )
+    }
+
+    private fun writeEodHabitsLocked(
+        sp: SharedPreferences,
+        habits: List<EndOfDayHabitState>,
+    ) {
+        val array = JSONArray()
+        for (record in habits.take(MAX_HABITS)) {
+            val weekdaysJson = JSONArray()
+            for (day in record.weekdays) {
+                weekdaysJson.put(day)
+            }
+            val item = JSONObject().apply {
+                put("id", record.id)
+                put("weekdays", weekdaysJson)
+                put("resolvedDateIso", record.resolvedDateIso ?: JSONObject.NULL)
+            }
+            array.put(item)
+        }
+        val root = JSONObject().apply {
+            put("schemaVersion", SCHEMA_VERSION)
+            put("habits", array)
+        }
+        val encoded = root.toString()
+        if (encoded.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) {
+            sp.edit().putString(KEY_EOD_HABITS_JSON, encoded).commit()
         }
     }
 }

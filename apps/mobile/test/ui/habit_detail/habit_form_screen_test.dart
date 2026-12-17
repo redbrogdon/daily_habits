@@ -3,9 +3,11 @@ import 'package:daily_habits/data/repositories/fake_habit_repository.dart';
 import 'package:daily_habits/data/services/fake_reminder_notification_service.dart';
 import 'package:daily_habits/data/services/reminder_notification_service.dart';
 import 'package:daily_habits/domain/models/habit.dart';
+import 'package:daily_habits/domain/models/habit_settings.dart';
 import 'package:daily_habits/ui/core/themes/app_theme.dart';
 import 'package:daily_habits/ui/habit_detail/view_models/habit_form_view_model.dart';
 import 'package:daily_habits/ui/habit_detail/widgets/habit_form_screen.dart';
+import 'package:daily_habits/utils/result.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -338,6 +340,66 @@ void main() {
         final Habit saved = repo.snapshot.value.habitById(existing.id)!;
         check(saved.title).equals('Take daily meds');
         check(saved.reminder).equals(const HabitReminder(hour: 8, minute: 30));
+      },
+    );
+
+    test(
+      'HabitFormViewModel arms EoD on creating a reminder == null habit and '
+      'cancels/re-arms EoD when editing schedule weekdays off/on today',
+      () async {
+        final FakeHabitRepository repo = FakeHabitRepository(
+          initialSettings: const HabitSettings(
+            endOfDayReminder: HabitReminder(hour: 20, minute: 0),
+          ),
+          clock: _mondayClock,
+        );
+        final FakeReminderNotificationService reminders =
+            FakeReminderNotificationService(clock: _mondayClock);
+
+        // 1. Creating a daily habit with reminder == null arms EoD.
+        final HabitFormViewModel createVm = HabitFormViewModel(
+          habitRepository: repo,
+          reminderService: reminders,
+          clock: _mondayClock,
+        );
+        addTearDown(() {
+          createVm.dispose();
+          repo.dispose();
+        });
+
+        createVm.setTitle('Evening stretch');
+        final Result<HabitFormSaveOutcome> createResult = await createVm
+            .submit();
+        final Habit created =
+            (createResult as Ok<HabitFormSaveOutcome>).value.habit;
+        check(created.reminder).isNull;
+        check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+            .isTrue;
+
+        // 2. Editing schedule to Tue-Fri (excluding Monday) cancels EoD.
+        final HabitFormViewModel editVm = HabitFormViewModel(
+          habitRepository: repo,
+          reminderService: reminders,
+          habitId: created.id,
+          clock: _mondayClock,
+        );
+        addTearDown(editVm.dispose);
+
+        editVm.setFrequency(HabitFrequency.specificWeekdays);
+        editVm.toggleWeekday(DateTime.monday);
+        final Result<HabitFormSaveOutcome> offScheduleResult = await editVm
+            .submit();
+        check(offScheduleResult).isA<Ok<HabitFormSaveOutcome>>();
+        check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+            .isFalse;
+
+        // 3. Editing schedule back to include Monday re-arms EoD.
+        editVm.toggleWeekday(DateTime.monday);
+        final Result<HabitFormSaveOutcome> onScheduleResult = await editVm
+            .submit();
+        check(onScheduleResult).isA<Ok<HabitFormSaveOutcome>>();
+        check(reminders.scheduledTriggers.containsKey(kEndOfDayNotificationId))
+            .isTrue;
       },
     );
   });

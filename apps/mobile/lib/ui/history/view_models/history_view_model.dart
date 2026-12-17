@@ -366,6 +366,12 @@ final class HistoryViewModel extends ChangeNotifier {
     return result;
   }
 
+  Set<String> _resolvedTodayHabitIds(LocalDate today) => <String>{
+    for (final Habit habit in snapshot.activeHabits)
+      if (snapshot.statusOn(habit.id, today) != HabitTodayStatus.pending)
+        habit.id,
+  };
+
   Future<void> _syncReminderForTodayIfNeeded({
     required String habitId,
     required bool wasResolved,
@@ -375,17 +381,27 @@ final class HistoryViewModel extends ChangeNotifier {
       return;
     }
     final Habit? habit = snapshot.habitById(habitId);
-    if (habit == null || habit.isArchived || habit.reminder == null) {
+    if (habit != null && !habit.isArchived && habit.reminder != null) {
+      final bool isResolved =
+          snapshot.statusOn(habitId, today) != HabitTodayStatus.pending;
+      final bool rearmIfPast = wasResolved && !isResolved;
+      await _reminderService.syncHabit(
+        habit,
+        isResolvedToday: isResolved,
+        rearmIfPastToday: rearmIfPast,
+      );
+    }
+    if (_disposed) {
       return;
     }
-    final bool isResolved =
-        snapshot.statusOn(habitId, today) != HabitTodayStatus.pending;
-    final bool rearmIfPast = wasResolved && !isResolved;
-    await _reminderService.syncHabit(
-      habit,
-      isResolvedToday: isResolved,
-      rearmIfPastToday: rearmIfPast,
-    );
+    final HabitReminder? endOfDayReminder = snapshot.settings.endOfDayReminder;
+    if (endOfDayReminder != null) {
+      await _reminderService.syncEndOfDayReminder(
+        endOfDayReminder,
+        activeHabits: snapshot.activeHabits,
+        resolvedTodayHabitIds: _resolvedTodayHabitIds(today),
+      );
+    }
   }
 
   void _onSnapshotChanged() {
