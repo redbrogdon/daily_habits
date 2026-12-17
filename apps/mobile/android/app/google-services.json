@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "313570217363",
+    "project_id": "daily-habits-97f8b",
+    "storage_bucket": "daily-habits-97f8b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:313570217363:android:2804a98c49943c0716ec66",
+        "android_client_info": {
+          "package_name": "dev.redbrogdon.dailyhabits"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC7C0NbhhaPPVbewmP0ExN413oJILP2JEU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

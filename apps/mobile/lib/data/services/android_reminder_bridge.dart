@@ -6,7 +6,8 @@ import 'reminder_notification_service.dart';
 
 /// Platform `MethodChannel` name connecting Dart to Android's native
 /// self-chaining `AlarmManager` reminder engine.
-const String kAndroidReminderChannelName = 'com.example.daily_habits/reminders';
+const String kAndroidReminderChannelName =
+    'dev.redbrogdon.dailyhabits/reminders';
 
 /// Initialization response returned by [AndroidReminderBridge.initialize].
 typedef AndroidReminderInitResult = ({

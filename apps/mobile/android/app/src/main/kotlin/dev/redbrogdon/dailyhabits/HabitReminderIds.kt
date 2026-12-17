@@ -1,4 +1,4 @@
-package com.example.daily_habits
+package dev.redbrogdon.dailyhabits
 
 /**
  * Deterministic FNV-1a 32-bit notification/alarm ID helpers, intent constants,
@@ -6,13 +6,13 @@ package com.example.daily_habits
  */
 object HabitReminderIds {
     /** MethodChannel name bridging Dart and native Android reminder storage/alarms. */
-    const val METHOD_CHANNEL_NAME = "com.example.daily_habits/reminders"
+    const val METHOD_CHANNEL_NAME = "dev.redbrogdon.dailyhabits/reminders"
 
     /** Explicit broadcast action for firing a scheduled reminder/nudge/post-snooze alarm. */
-    const val ACTION_FIRE_REMINDER = "com.example.daily_habits.action.FIRE_REMINDER"
+    const val ACTION_FIRE_REMINDER = "dev.redbrogdon.dailyhabits.action.FIRE_REMINDER"
 
     /** Explicit broadcast action for handling notification action buttons. */
-    const val ACTION_NOTIFICATION_ACTION = "com.example.daily_habits.action.NOTIFICATION_ACTION"
+    const val ACTION_NOTIFICATION_ACTION = "dev.redbrogdon.dailyhabits.action.NOTIFICATION_ACTION"
 
     /** Intent extra carrying the validated target habit ID. */
     const val EXTRA_HABIT_ID = "extra_habit_id"
@@ -55,7 +55,7 @@ object HabitReminderIds {
 
     /** Explicit broadcast action for firing the single daily end-of-day reminder alarm. */
     const val ACTION_FIRE_END_OF_DAY_REMINDER =
-        "com.example.daily_habits.action.FIRE_END_OF_DAY_REMINDER"
+        "dev.redbrogdon.dailyhabits.action.FIRE_END_OF_DAY_REMINDER"
 
     /** Intent extra marking a launch/tap from the daily end-of-day reminder notification. */
     const val EXTRA_END_OF_DAY_REMINDER = "extra_end_of_day_reminder"

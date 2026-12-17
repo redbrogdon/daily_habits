@@ -17,6 +17,8 @@
 
 ```text
 .
+├── .firebaserc          # Firebase project alias (daily-habits-97f8b)
+├── firebase.json        # Firebase CLI workspace marker
 ├── apps/
 │   └── mobile/          # Flutter client (Android, iOS, macOS, Web)
 └── docs/
@@ -57,6 +59,33 @@ To upgrade an existing Android install without wiping local habit data, build a 
 cd apps/mobile
 flutter build apk --release --dart-define-from-file=config/dev.json
 adb -s <device-id> install -r build/app/outputs/flutter-apk/app-release.apk
+```
+
+### Distributing Builds via Firebase App Distribution
+
+The repository is linked to Firebase project `daily-habits-97f8b` with Android and iOS apps registered under `dev.redbrogdon.dailyhabits` (config files only; no runtime Firebase SDKs are bundled):
+
+- **Android:** `apps/mobile/android/app/google-services.json` (`1:313570217363:android:2804a98c49943c0716ec66`)
+- **iOS:** `apps/mobile/ios/Runner/GoogleService-Info.plist` (`1:313570217363:ios:8fb70432ffd6935516ec66`)
+
+From `apps/mobile/`:
+
+```bash
+# Android APK
+flutter build apk --release --dart-define-from-file=config/dev.json
+npx -y firebase-tools@latest appdistribution:distribute \
+  build/app/outputs/flutter-apk/app-release.apk \
+  --app 1:313570217363:android:2804a98c49943c0716ec66 \
+  --release-notes "Release notes" \
+  --testers "tester@example.com"
+
+# iOS IPA (requires Ad Hoc or Enterprise signing in Xcode)
+flutter build ipa --release --dart-define-from-file=config/dev.json
+npx -y firebase-tools@latest appdistribution:distribute \
+  build/ios/ipa/daily_habits.ipa \
+  --app 1:313570217363:ios:8fb70432ffd6935516ec66 \
+  --release-notes "Release notes" \
+  --testers "tester@example.com"
 ```
 
 ## Verification & Testing

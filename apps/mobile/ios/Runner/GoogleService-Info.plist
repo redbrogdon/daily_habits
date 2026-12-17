@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>API_KEY</key>
+	<string>AIzaSyDschAsGX5vomyxFUso1s3sZIuwSEsaTPk</string>
+	<key>GCM_SENDER_ID</key>
+	<string>313570217363</string>
+	<key>PLIST_VERSION</key>
+	<string>1</string>
+	<key>BUNDLE_ID</key>
+	<string>dev.redbrogdon.dailyhabits</string>
+	<key>PROJECT_ID</key>
+	<string>daily-habits-97f8b</string>
+	<key>STORAGE_BUCKET</key>
+	<string>daily-habits-97f8b.firebasestorage.app</string>
+	<key>IS_ADS_ENABLED</key>
+	<false></false>
+	<key>IS_ANALYTICS_ENABLED</key>
+	<false></false>
+	<key>IS_APPINVITE_ENABLED</key>
+	<true></true>
+	<key>IS_GCM_ENABLED</key>
+	<true></true>
+	<key>IS_SIGNIN_ENABLED</key>
+	<true></true>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:313570217363:ios:8fb70432ffd6935516ec66</string>
+</dict>
+</plist>

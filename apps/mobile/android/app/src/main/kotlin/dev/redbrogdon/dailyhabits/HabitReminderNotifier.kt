@@ -1,4 +1,4 @@
-package com.example.daily_habits
+package dev.redbrogdon.dailyhabits
 
 import android.app.Notification
 import android.app.NotificationChannel

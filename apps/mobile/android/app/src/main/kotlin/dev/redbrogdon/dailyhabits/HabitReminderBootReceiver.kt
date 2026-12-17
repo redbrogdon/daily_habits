@@ -1,4 +1,4 @@
-package com.example.daily_habits
+package dev.redbrogdon.dailyhabits
 
 import android.app.AlarmManager
 import android.content.BroadcastReceiver

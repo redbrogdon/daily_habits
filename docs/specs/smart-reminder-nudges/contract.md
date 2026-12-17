@@ -2,7 +2,7 @@
 
 - **Feature Slug:** `smart-reminder-nudges`
 - **Status:** `Implemented & Merged (main)`
-- **Impacted Components:** `apps/mobile/` *(strictly single-app local-only topology: Dart `lib/` + native Android Kotlin under `apps/mobile/android/app/src/main/kotlin/com/example/daily_habits/` + `AndroidManifest.xml`; zero new top-level workspace packages, Cloud Run services, ADK agents, or Firebase directories)*
+- **Impacted Components:** `apps/mobile/` *(strictly single-app local-only topology: Dart `lib/` + native Android Kotlin under `apps/mobile/android/app/src/main/kotlin/dev/redbrogdon/dailyhabits/` + `AndroidManifest.xml`; zero new top-level workspace packages, Cloud Run services, ADK agents, or Firebase directories)*
 - **Companion UX Spec:** [`ux.md`](./ux.md)
 - **Companion Schema:** `N/A` *(strictly local-only Flutter client; all domain models and pure scheduling math live inside `apps/mobile/lib/domain/`)*
 - **Baseline Contracts:** [`docs/specs/daily-habits-mvp/contract.md`](../daily-habits-mvp/contract.md), [`docs/specs/habit-skip-today/contract.md`](../habit-skip-today/contract.md)
@@ -43,7 +43,7 @@ apps/mobile/
 │   ├── data/
 │   │   └── services/
 │   │       ├── reminder_notification_service.dart       # UPDATED: Channel v2 constants, ExactAlarmPermissionStatus, PendingNativeReminderAction, kNotificationActionSnooze ('snooze_30m'), exact-alarm & pending-action APIs
-│   │       ├── android_reminder_bridge.dart             # NEW: Injectable MethodChannel bridge ('com.example.daily_habits/reminders') + FakeAndroidReminderBridge (ZERO dart:io imports)
+│   │       ├── android_reminder_bridge.dart             # NEW: Injectable MethodChannel bridge ('dev.redbrogdon.dailyhabits/reminders') + FakeAndroidReminderBridge (ZERO dart:io imports)
 │   │       ├── flutter_local_notification_service.dart  # UPDATED: Routes Android via AndroidReminderBridge (+ legacy plugin cancelAll once); routes iOS via 64-slot allocator + 3 Darwin actions + dh_v1_ios_reminder_snoozes
 │   │       ├── unsupported_reminder_notification_service.dart # UPDATED: Implements new exact-alarm/snooze/pending-action no-op methods
 │   │       └── fake_reminder_notification_service.dart  # UPDATED: Stateful exactAlarmStatus, resolvedToday tracking, snoozed habits, pending native actions simulation
@@ -63,7 +63,7 @@ apps/mobile/
 │               └── habit_detail_screen.dart             # UPDATED: 'Flexible timing' badge + inline 'Allow exact alarms' CTA on _HabitOverviewCard, WidgetsBindingObserver resume recheck
 └── android/app/src/main/
     ├── AndroidManifest.xml                              # UPDATED: Adds VIBRATE + SCHEDULE_EXACT_ALARM permissions and 3 exported="false" native BroadcastReceivers
-    └── kotlin/com/example/daily_habits/
+    └── kotlin/dev/redbrogdon/dailyhabits/
         ├── MainActivity.kt                              # UPDATED: Registers MethodChannel, handles launch & onNewIntent notification tap extras, attaches HabitReminderBridge
         ├── HabitReminderChannelHandler.kt               # NEW: MethodChannel dispatcher with strict input validation
         ├── HabitReminderStore.kt                        # NEW: @Synchronized SharedPreferences ('daily_habits_native_reminders') store for habits & pending_actions queue
@@ -544,9 +544,9 @@ abstract interface class ReminderNotificationService {
 
 ### 6.3 Injectable `AndroidReminderBridge` (`apps/mobile/lib/data/services/android_reminder_bridge.dart`)
 
-To keep `FlutterLocalNotificationService` 100% unit-testable on macOS/Linux/CI without requiring a physical Android device or `dart:io`, encapsulate all `MethodChannel('com.example.daily_habits/reminders')` calls behind `abstract interface class AndroidReminderBridge`:
+To keep `FlutterLocalNotificationService` 100% unit-testable on macOS/Linux/CI without requiring a physical Android device or `dart:io`, encapsulate all `MethodChannel('dev.redbrogdon.dailyhabits/reminders')` calls behind `abstract interface class AndroidReminderBridge`:
 
-- **Channel Name:** `'com.example.daily_habits/reminders'`
+- **Channel Name:** `'dev.redbrogdon.dailyhabits/reminders'`
 - **Dart -> Kotlin Methods:**
   1. `initialize()` -> `({String? initialTapHabitId, bool exactAlarmGranted})`
   2. `getExactAlarmPermissionStatus()` -> `bool`

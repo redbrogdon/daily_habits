@@ -681,7 +681,7 @@ Future<void> handleBackgroundNotificationResponse(
 /// Production iOS and Android [ReminderNotificationService]:
 /// - **Android:** Routes scheduling, vibration channel v2, exact-alarm checks,
 ///   and durable background action draining through [AndroidReminderBridge]
-///   (`MethodChannel('com.example.daily_habits/reminders')`) backed by the
+///   (`MethodChannel('dev.redbrogdon.dailyhabits/reminders')`) backed by the
 ///   native Kotlin self-chaining `AlarmManager` engine (1 alarm per habit).
 /// - **iOS:** Uses `flutter_local_notifications` with 3 background actions
 ///   (`'Done'`, `'Skipped'`, `'Snooze'`), deterministic `<= 64`-slot budget

@@ -1,4 +1,4 @@
-package com.example.daily_habits
+package dev.redbrogdon.dailyhabits
 
 import android.content.Context
 import android.content.Intent
