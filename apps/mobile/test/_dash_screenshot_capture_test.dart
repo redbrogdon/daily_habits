@@ -77,9 +77,12 @@ void main() {
 
     await tester.runAsync(_loadSdkFonts);
 
-    final String outDir =
-        Platform.environment['DASH_ARTIFACTS_DIR'] ??
-        '/tmp/workspaces/wf_20261217_020847_r1_qa/artifacts';
+    final String? outDir = Platform.environment['DASH_ARTIFACTS_DIR'];
+    final bool shouldWriteScreenshots =
+        Platform.environment['CAPTURE_SCREENSHOTS'] == 'true' &&
+        outDir != null &&
+        outDir.isNotEmpty &&
+        Directory(outDir).existsSync();
 
     final FakeHabitRepository repository = FakeHabitRepository(
       initialSettings: const HabitSettings(
@@ -131,8 +134,11 @@ void main() {
       final ByteData? byteData = await image.toByteData(
         format: ui.ImageByteFormat.png,
       );
-      File('$outDir/settings_eod_off.png')
-          .writeAsBytesSync(byteData!.buffer.asUint8List());
+      expect(byteData, isNotNull);
+      if (shouldWriteScreenshots) {
+        File('$outDir/settings_eod_off.png')
+            .writeAsBytesSync(byteData!.buffer.asUint8List());
+      }
     });
 
     await vm.setEndOfDayReminderTime(hour: 21, minute: 30);
@@ -147,8 +153,11 @@ void main() {
       final ByteData? byteData = await image.toByteData(
         format: ui.ImageByteFormat.png,
       );
-      File('$outDir/settings_eod_on.png')
-          .writeAsBytesSync(byteData!.buffer.asUint8List());
+      expect(byteData, isNotNull);
+      if (shouldWriteScreenshots) {
+        File('$outDir/settings_eod_on.png')
+            .writeAsBytesSync(byteData!.buffer.asUint8List());
+      }
     });
   });
 }
