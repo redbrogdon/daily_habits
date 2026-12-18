@@ -1,10 +1,15 @@
-# Manual full-suite CI workflow retained for on-demand runs (`workflow_dispatch`).
-# Automated push/PR CI runs in the platform-specific workflows (`ci-web.yml`,
-# `ci-android.yml`, `ci-ios.yml`) so platform deploy/distribution workflows only
-# depend on their respective platform CI checks.
-name: CI (Manual Full Suite)
+# Consolidated CI workflow: runs Flutter checks once (`Flutter CI`) and runs each
+# platform build (`Android CI`, `iOS CI`, `Web CI`) only after `Flutter CI`
+# passes. Platform deploy workflows (`distribute-android.yml`, `deploy-web.yml`)
+# gate on `Flutter CI` and their matching platform job so an unrelated platform
+# failure (e.g., iOS runner issues) does not block Android or Web deploys.
+name: CI
 
 on:
+  push:
+    branches:
+      - main
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -15,12 +20,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  analyze-and-test:
-    name: Format, Analyze & Test
-    uses: ./.github/workflows/analyze-and-test.yml
-
-  build-web:
-    name: Build Web
+  flutter-ci:
+    name: Flutter CI
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -39,11 +40,18 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build web release
-        run: flutter build web --no-pub
+      - name: Check formatting
+        run: dart format --output=none --set-exit-if-changed .
 
-  build-android:
-    name: Build Android
+      - name: Run static analysis
+        run: flutter analyze --fatal-warnings
+
+      - name: Run tests
+        run: flutter test
+
+  android-ci:
+    name: Android CI
+    needs: flutter-ci
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -71,8 +79,9 @@ jobs:
       - name: Build Android APK
         run: flutter build apk --release --no-pub
 
-  build-ios:
-    name: Build iOS
+  ios-ci:
+    name: iOS CI
+    needs: flutter-ci
     runs-on: macos-latest
     defaults:
       run:
@@ -93,3 +102,27 @@ jobs:
 
       - name: Build iOS (no codesign)
         run: flutter build ios --no-codesign --no-pub
+
+  web-ci:
+    name: Web CI
+    needs: flutter-ci
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build web release
+        run: flutter build web --no-pub

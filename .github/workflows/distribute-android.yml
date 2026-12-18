@@ -1,8 +1,8 @@
-name: Distribute Android
+name: Android deploy
 
 on:
   workflow_run:
-    workflows: ["CI Android"]
+    workflows: ["CI"]
     branches:
       - main
     types:
@@ -15,6 +15,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: read
   id-token: write
 
@@ -24,42 +25,75 @@ concurrency:
 
 jobs:
   distribute-android:
-    name: Build & Upload Android APK
+    name: Android deploy
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.conclusion == 'success')
+       github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: apps/mobile
 
     steps:
+      - name: Verify Flutter CI and Android CI succeeded
+        id: ci-gate
+        if: github.event_name == 'workflow_run'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ -n "$WORKFLOW_RUN_ATTEMPT" ]; then
+            JOBS_JSON="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${WORKFLOW_RUN_ID}/attempts/${WORKFLOW_RUN_ATTEMPT}/jobs?per_page=100")"
+          else
+            JOBS_JSON="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${WORKFLOW_RUN_ID}/jobs?per_page=100")"
+          fi
+          FLUTTER_CONCLUSION="$(printf '%s' "$JOBS_JSON" | jq -r '[.jobs[] | select(.name == "Flutter CI" and .status == "completed") | .conclusion] | first // "missing"')"
+          ANDROID_CONCLUSION="$(printf '%s' "$JOBS_JSON" | jq -r '[.jobs[] | select(.name == "Android CI" and .status == "completed") | .conclusion] | first // "missing"')"
+
+          echo "Flutter CI conclusion: $FLUTTER_CONCLUSION"
+          echo "Android CI conclusion: $ANDROID_CONCLUSION"
+
+          if [ "$FLUTTER_CONCLUSION" = "success" ] && [ "$ANDROID_CONCLUSION" = "success" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Android deploy because Flutter CI ($FLUTTER_CONCLUSION) and Android CI ($ANDROID_CONCLUSION) did not both succeed." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Checkout repository
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Set up Java 17
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Flutter
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
       - name: Set up Node.js
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
       - name: Decode Android release keystore
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -73,9 +107,11 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.jks"
 
       - name: Install dependencies
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         run: flutter pub get
 
       - name: Build signed release APK
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/upload-keystore.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -89,10 +125,11 @@ jobs:
             --dart-define="APP_ENV=prod"
 
       - name: Clean up decoded keystore
-        if: always()
+        if: always() && (github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true')
         run: rm -f "$RUNNER_TEMP/upload-keystore.jks"
 
       - name: Authenticate to Google Cloud
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -100,6 +137,7 @@ jobs:
           create_credentials_file: true
 
       - name: Upload APK to Firebase App Distribution
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         env:
           FIREBASE_ANDROID_APP_ID: ${{ vars.FIREBASE_ANDROID_APP_ID }}
           FIREBASE_TESTER_GROUPS: ${{ vars.FIREBASE_TESTER_GROUPS }}

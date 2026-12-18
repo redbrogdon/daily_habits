@@ -1,8 +1,8 @@
-name: Deploy Web
+name: Web deploy
 
 on:
   workflow_run:
-    workflows: ["CI Web"]
+    workflows: ["CI"]
     branches:
       - main
     types:
@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   id-token: write
 
@@ -19,45 +20,79 @@ concurrency:
 
 jobs:
   deploy-web:
-    name: Build & Deploy Web to Firebase Hosting
+    name: Web deploy
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.conclusion == 'success')
+       github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: apps/mobile
 
     steps:
+      - name: Verify Flutter CI and Web CI succeeded
+        id: ci-gate
+        if: github.event_name == 'workflow_run'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ -n "$WORKFLOW_RUN_ATTEMPT" ]; then
+            JOBS_JSON="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${WORKFLOW_RUN_ID}/attempts/${WORKFLOW_RUN_ATTEMPT}/jobs?per_page=100")"
+          else
+            JOBS_JSON="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${WORKFLOW_RUN_ID}/jobs?per_page=100")"
+          fi
+          FLUTTER_CONCLUSION="$(printf '%s' "$JOBS_JSON" | jq -r '[.jobs[] | select(.name == "Flutter CI" and .status == "completed") | .conclusion] | first // "missing"')"
+          WEB_CONCLUSION="$(printf '%s' "$JOBS_JSON" | jq -r '[.jobs[] | select(.name == "Web CI" and .status == "completed") | .conclusion] | first // "missing"')"
+
+          echo "Flutter CI conclusion: $FLUTTER_CONCLUSION"
+          echo "Web CI conclusion: $WEB_CONCLUSION"
+
+          if [ "$FLUTTER_CONCLUSION" = "success" ] && [ "$WEB_CONCLUSION" = "success" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Web deploy because Flutter CI ($FLUTTER_CONCLUSION) and Web CI ($WEB_CONCLUSION) did not both succeed." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Checkout repository
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Set up Flutter
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
       - name: Set up Node.js
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
       - name: Install dependencies
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         run: flutter pub get
 
       - name: Build web release
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         run: |
           flutter build web --release --no-pub \
             --dart-define="APP_DISPLAY_NAME=Daily Habits" \
             --dart-define="APP_ENV=prod"
 
       - name: Authenticate to Google Cloud
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -65,6 +100,7 @@ jobs:
           create_credentials_file: true
 
       - name: Deploy to Firebase Hosting
+        if: github.event_name == 'workflow_dispatch' || steps.ci-gate.outputs.should_deploy == 'true'
         working-directory: .
         run: |
           DEPLOY_MESSAGE="$(git log -1 --pretty='%s (%h)')"
