@@ -18,7 +18,7 @@
 ```text
 .
 ├── .firebaserc          # Firebase project alias (daily-habits-97f8b)
-├── firebase.json        # Firebase CLI workspace marker
+├── firebase.json        # Firebase Hosting config (SPA rewrites & cache headers)
 ├── apps/
 │   └── mobile/          # Flutter client (Android, iOS, macOS, Web)
 └── docs/
@@ -89,6 +89,24 @@ npx -y firebase-tools@latest appdistribution:distribute \
 ```
 
 **Automated Android CI Distribution:** `.github/workflows/distribute-android.yml` automatically builds a signed release APK and uploads it to Firebase App Distribution after `CI` succeeds on `main` (and can also be triggered manually on `main` via *Run workflow*). It authenticates to Google Cloud using Workload Identity Federation (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `FIREBASE_ANDROID_APP_ID` repository variables) and signs the APK using the `ANDROID_KEYSTORE_*` repository secrets. Optionally set the `FIREBASE_TESTER_GROUPS` repository variable (e.g., `testers`) to automatically notify a Firebase tester group on every upload.
+
+### Hosting the Web Version on Firebase Hosting
+
+`firebase.json` configures Firebase Hosting to serve `apps/mobile/build/web` on the linked project (`daily-habits-97f8b` / `https://daily-habits-97f8b.web.app`), with SPA rewrites to `/index.html` for `go_router` routes and `no-cache` headers on HTML/JS entrypoints (while caching static assets under `assets/`, `canvaskit/`, and `icons/`).
+
+To build and deploy the web app manually:
+
+```bash
+# Build the release web bundle from apps/mobile/
+cd apps/mobile
+flutter build web --release --dart-define="APP_DISPLAY_NAME=Daily Habits" --dart-define="APP_ENV=prod"
+
+# Deploy from the repository root (where firebase.json and .firebaserc live)
+cd ../..
+npx -y firebase-tools@latest deploy --only hosting
+```
+
+**Automated Web CI Deployment:** `.github/workflows/deploy-web.yml` automatically builds the Flutter web release bundle and deploys it to Firebase Hosting after `CI` succeeds on `main` (and can also be triggered manually on `main` via *Run workflow*). It authenticates using the same Google Cloud Workload Identity Federation variables (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, with the service account granted Firebase Hosting permissions on `daily-habits-97f8b`).
 
 ## Verification & Testing
 
