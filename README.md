@@ -88,6 +88,8 @@ npx -y firebase-tools@latest appdistribution:distribute \
   --testers "tester@example.com"
 ```
 
+**Automated Android CI Distribution:** `.github/workflows/distribute-android.yml` automatically builds a signed release APK and uploads it to Firebase App Distribution after `CI` succeeds on `main` (and can also be triggered manually on `main` via *Run workflow*). It authenticates to Google Cloud using Workload Identity Federation (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `FIREBASE_ANDROID_APP_ID` repository variables) and signs the APK using the `ANDROID_KEYSTORE_*` repository secrets. Optionally set the `FIREBASE_TESTER_GROUPS` repository variable (e.g., `testers`) to automatically notify a Firebase tester group on every upload.
+
 ## Verification & Testing
 
 From `apps/mobile/`:

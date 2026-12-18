@@ -6,6 +6,9 @@
 *.secret.json
 *service-account*.json
 *credentials*.json
+*.jks
+*.keystore
+apps/mobile/android/key.properties
 apps/**/config/*.json
 !apps/**/config/*.example.json
 
