@@ -88,7 +88,7 @@ npx -y firebase-tools@latest appdistribution:distribute \
   --testers "tester@example.com"
 ```
 
-**Automated Android CI Distribution:** `.github/workflows/distribute-android.yml` (`Android deploy`) automatically builds a signed release APK and uploads it to Firebase App Distribution after both `Flutter CI` and `Android CI` succeed in `.github/workflows/ci.yml` (`CI`) on `main` (and can also be triggered manually on `main` via *Run workflow*). It authenticates to Google Cloud using Workload Identity Federation (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `FIREBASE_ANDROID_APP_ID` repository variables) and signs the APK using the `ANDROID_KEYSTORE_*` repository secrets. Optionally set the `FIREBASE_TESTER_GROUPS` repository variable (e.g., `testers`) to automatically notify a Firebase tester group on every upload.
+**Automated Android CI Distribution:** `.github/workflows/distribute-android.yml` (`Android deploy`) automatically builds a signed release APK and uploads it to Firebase App Distribution when dispatched by `.github/workflows/android-ci.yml` (`Android CI`) after a passing `main` push (and can also be triggered manually on `main` via *Run workflow*). It authenticates to Google Cloud using Workload Identity Federation (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `FIREBASE_ANDROID_APP_ID` repository variables) and signs the APK using the `ANDROID_KEYSTORE_*` repository secrets. Optionally set the `FIREBASE_TESTER_GROUPS` repository variable (e.g., `testers`) to automatically notify a Firebase tester group on every upload.
 
 ### Hosting the Web Version on Firebase Hosting
 
@@ -106,7 +106,7 @@ cd ../..
 npx -y firebase-tools@latest deploy --only hosting
 ```
 
-**Automated Web CI Deployment:** `.github/workflows/deploy-web.yml` (`Web deploy`) automatically builds the Flutter web release bundle and deploys it to Firebase Hosting after both `Flutter CI` and `Web CI` succeed in `.github/workflows/ci.yml` (`CI`) on `main` (and can also be triggered manually on `main` via *Run workflow*). It authenticates using the same Google Cloud Workload Identity Federation variables (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, with the service account granted Firebase Hosting permissions on `daily-habits-97f8b`).
+**Automated Web CI Deployment:** `.github/workflows/deploy-web.yml` (`Web deploy`) automatically builds the Flutter web release bundle and deploys it to Firebase Hosting when dispatched by `.github/workflows/web-ci.yml` (`Web CI`) after a passing `main` push (and can also be triggered manually on `main` via *Run workflow*). It authenticates using the same Google Cloud Workload Identity Federation variables (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, with the service account granted Firebase Hosting permissions on `daily-habits-97f8b`).
 
 ## Verification & Testing
 
@@ -121,7 +121,11 @@ flutter build apk --release --no-pub
 flutter build ios --no-codesign --no-pub
 ```
 
-GitHub Actions runs `.github/workflows/ci.yml` (`CI`) automatically on pushes to `main` and pull requests: `Flutter CI` runs formatting, static analysis, and tests once, and `Android CI`, `iOS CI`, and `Web CI` depend on `Flutter CI` before running their respective platform builds.
+GitHub Actions splits CI/CD into six workflows across three waves:
+
+1. **`Flutter CI` (`.github/workflows/flutter-ci.yml`):** Runs automatically on pushes to `main` and pull requests to verify formatting, static analysis, and tests once.
+2. **Platform build checks (`Android CI` in `.github/workflows/android-ci.yml`, `iOS CI` in `.github/workflows/ios-ci.yml`, `Web CI` in `.github/workflows/web-ci.yml`):** Run via `workflow_run` only after `Flutter CI` succeeds, verifying each platform's build without repeating Flutter analysis or tests.
+3. **Platform deployments (`Android deploy` in `.github/workflows/distribute-android.yml`, `Web deploy` in `.github/workflows/deploy-web.yml`):** Dispatched by `Android CI` or `Web CI` only when their corresponding platform build succeeds on a `push` to `main` (and also runnable manually on `main` via *Run workflow*).
 
 ## Architecture & Documentation
 
