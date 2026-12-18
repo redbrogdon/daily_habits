@@ -1,5 +1,7 @@
 # Daily Habits
 
+[![CI](https://github.com/redbrogdon/daily_habits/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/redbrogdon/daily_habits/actions/workflows/ci.yml?query=branch%3Amain)
+
 **Daily Habits** is an offline-first, multi-platform Flutter application for tracking daily routines (such as eating a healthy breakfast or taking daily medication). All habit definitions, completion history, skip records, and reminder schedules stay strictly on-device with zero remote backend or account required.
 
 ## Features
