@@ -69,7 +69,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Create a habit so compact FAB is eligible on Today.
-        await tester.tap(find.text('Create a habit'));
+        await tester.tap(find.byTooltip('New habit'));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byType(TextFormField).first,
@@ -241,6 +241,7 @@ void main() {
         // Today all-archived empty state references Settings and opens Archived Habits.
         check(find.textContaining('restore one from Settings.').evaluate())
             .isNotEmpty;
+        check(find.text('Create a habit').evaluate()).isEmpty;
         await tester.tap(find.text('View archived habits'));
         await tester.pumpAndSettle();
         check(find.text('Archived habits').evaluate()).isNotEmpty;

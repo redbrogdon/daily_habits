@@ -6,6 +6,7 @@ import 'package:daily_habits/data/services/local_storage_service.dart';
 import 'package:daily_habits/data/services/reminder_notification_service.dart';
 import 'package:daily_habits/domain/models/habit.dart';
 import 'package:daily_habits/domain/models/local_date.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -29,14 +30,29 @@ void main() {
             clock: () => DateTime(2026, 6, 15, 9, 0),
             themeMode: themeMode,
           ),
-          verifyVariant: (WidgetTester tester, ScreenViewportVariant _) async {
-            check(find.text('Today').evaluate()).isNotEmpty;
-            check(find.text('Start your daily rhythm').evaluate()).isNotEmpty;
-            check(find.text('Create a habit').evaluate()).isNotEmpty;
-            // Locked Gate 2 decision: zero starter suggestion chips.
-            check(find.text('Drink water').evaluate()).isEmpty;
-            check(find.text('Morning walk').evaluate()).isEmpty;
-          },
+          verifyVariant:
+              (WidgetTester tester, ScreenViewportVariant variant) async {
+                check(find.text('Today').evaluate()).isNotEmpty;
+                check(find.text('Start your daily rhythm').evaluate())
+                    .isNotEmpty;
+                check(find.textContaining('top right').evaluate()).isNotEmpty;
+                check(find.text('Create a habit').evaluate()).isEmpty;
+                final bool expectsLabeledAppBarButton =
+                    variant.logicalSize.width >= 600 &&
+                    variant.textScaleFactor == 1.0;
+                if (expectsLabeledAppBarButton) {
+                  check(find.text('New habit').evaluate().length).equals(1);
+                  check(find.byTooltip('New habit').evaluate()).isEmpty;
+                } else {
+                  check(find.byTooltip('New habit').evaluate().length)
+                      .equals(1);
+                  check(find.text('New habit').evaluate()).isEmpty;
+                }
+                check(find.byType(FloatingActionButton).evaluate()).isEmpty;
+                // Locked Gate 2 decision: zero starter suggestion chips.
+                check(find.text('Drink water').evaluate()).isEmpty;
+                check(find.text('Morning walk').evaluate()).isEmpty;
+              },
         );
       },
     );
@@ -66,8 +82,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Tap Create a habit -> opens blank /habits/new form.
-        await tester.tap(find.text('Create a habit'));
+        // Tap top-right New habit button -> opens blank /habits/new form.
+        await tester.tap(find.byTooltip('New habit'));
         await tester.pumpAndSettle();
         check(find.text('New habit').evaluate()).isNotEmpty;
 
@@ -259,6 +275,181 @@ void main() {
             .equals(initialReconcileCount + 1);
         check(repository.snapshot.value.settings.lastKnownTimezone)
             .equals('America/Los_Angeles');
+      },
+    );
+
+    testWidgets(
+      'renders strictly one top-right New habit button on desktop across '
+      'first-run and all-archived empty states',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(1440, 900);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        // 1. First-run empty state on wide desktop.
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: FakeLocalStorageService(),
+            reminderNotificationService: FakeReminderNotificationService(),
+            clock: () => DateTime(2026, 6, 15, 9, 0),
+            themeMode: ThemeMode.light,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        check(find.text('Start your daily rhythm').evaluate()).isNotEmpty;
+        check(find.textContaining('top right').evaluate()).isNotEmpty;
+        check(find.text('Create a habit').evaluate()).isEmpty;
+        check(find.byType(FloatingActionButton).evaluate()).isEmpty;
+        check(find.text('New habit').evaluate().length).equals(1);
+
+        // Verify the single top-right button lives inside the AppBar and opens /habits/new.
+        final Finder appBarNewButton = find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text('New habit'),
+        );
+        check(appBarNewButton.evaluate().length).equals(1);
+        await tester.tap(appBarNewButton);
+        await tester.pumpAndSettle();
+        check(find.text('Habit name').evaluate()).isNotEmpty;
+
+        // 2. All-archived empty state on wide desktop.
+        final DateTime now = DateTime(2026, 6, 15, 9, 0);
+        final FakeHabitRepository archivedOnlyRepo = FakeHabitRepository(
+          initialHabits: <Habit>[
+            Habit(
+              id: 'arch-1',
+              title: 'Archived walk',
+              note: '',
+              schedule: const HabitSchedule.daily(),
+              reminder: null,
+              sortOrder: 0,
+              isArchived: true,
+              createdAt: now.toUtc(),
+              updatedAt: now.toUtc(),
+              archivedAt: now.toUtc(),
+            ),
+          ],
+          clock: () => now,
+        );
+        addTearDown(archivedOnlyRepo.dispose);
+
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            key: UniqueKey(),
+            localStorageService: FakeLocalStorageService(),
+            habitRepository: archivedOnlyRepo,
+            reminderNotificationService: FakeReminderNotificationService(),
+            clock: () => now,
+            themeMode: ThemeMode.light,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        check(find.text('No active habits').evaluate()).isNotEmpty;
+        check(find.textContaining('top right').evaluate()).isNotEmpty;
+        check(find.text('Create a habit').evaluate()).isEmpty;
+        check(find.text('View archived habits').evaluate()).isNotEmpty;
+        check(find.byType(FloatingActionButton).evaluate()).isEmpty;
+        check(find.text('New habit').evaluate().length).equals(1);
+      },
+    );
+
+    testWidgets(
+      'renders strictly one top-right New habit button on desktop when populated '
+      'and falls back to an accessible icon button at 200% text scaling',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(1440, 900);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final DateTime now = DateTime(2026, 6, 15, 9, 0);
+        final FakeHabitRepository populatedRepo = FakeHabitRepository(
+          initialHabits: <Habit>[
+            Habit(
+              id: 'h-desktop-1',
+              title: 'Morning stretch',
+              note: '',
+              schedule: const HabitSchedule.daily(),
+              reminder: null,
+              sortOrder: 0,
+              isArchived: false,
+              createdAt: now.toUtc(),
+              updatedAt: now.toUtc(),
+              archivedAt: null,
+            ),
+          ],
+          clock: () => now,
+        );
+        addTearDown(populatedRepo.dispose);
+
+        // 1. Populated desktop at 1.0x text scale -> single labeled AppBar CTA.
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            localStorageService: FakeLocalStorageService(),
+            habitRepository: populatedRepo,
+            reminderNotificationService: FakeReminderNotificationService(),
+            clock: () => now,
+            themeMode: ThemeMode.light,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        check(find.text('Morning stretch').evaluate()).isNotEmpty;
+        check(find.byType(FloatingActionButton).evaluate()).isEmpty;
+        check(find.text('New habit').evaluate().length).equals(1);
+        check(
+          find
+              .descendant(
+                of: find.byType(AppBar),
+                matching: find.text('New habit'),
+              )
+              .evaluate()
+              .length,
+        ).equals(1);
+
+        // 2. Desktop at 200% text scale -> single compact AppBar icon button with SemanticsAction.tap.
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await tester.pumpWidget(
+          DailyHabitsApp(
+            key: UniqueKey(),
+            localStorageService: FakeLocalStorageService(),
+            reminderNotificationService: FakeReminderNotificationService(),
+            clock: () => now,
+            themeMode: ThemeMode.light,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        check(find.text('New habit').evaluate()).isEmpty;
+        check(find.byTooltip('New habit').evaluate().length).equals(1);
+        check(find.byType(FloatingActionButton).evaluate()).isEmpty;
+
+        final Finder appBarNewIcon = find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byTooltip('New habit'),
+        );
+        check(appBarNewIcon.evaluate().length).equals(1);
+
+        final SemanticsHandle semantics = tester.ensureSemantics();
+        try {
+          final SemanticsNode node = tester.getSemantics(appBarNewIcon);
+          check(node.getSemanticsData().hasAction(SemanticsAction.tap)).isTrue;
+        } finally {
+          semantics.dispose();
+        }
+
+        await tester.tap(appBarNewIcon);
+        await tester.pumpAndSettle();
+        check(find.text('Habit name').evaluate()).isNotEmpty;
       },
     );
   });

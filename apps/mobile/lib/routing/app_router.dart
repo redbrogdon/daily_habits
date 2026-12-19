@@ -6,7 +6,6 @@ import '../data/repositories/habit_repository.dart';
 import '../data/services/reminder_notification_service.dart';
 import '../domain/logic/habit_validator.dart';
 import '../ui/core/themes/design_tokens.dart';
-import '../ui/core/ui/app_buttons.dart';
 import '../ui/core/ui/app_feedback_states.dart';
 import '../ui/core/ui/app_navigation_shell.dart';
 import '../ui/core/workbench/design_system_workbench_screen.dart';
@@ -250,25 +249,6 @@ final class const _DailyHabitsShellHost({
                   tooltip: 'New habit',
                   onPressed: onCreateHabit,
                   child: const Icon(Icons.add),
-                )
-              : null,
-          railLeading: isHealthy
-              ? FloatingActionButton(
-                  elevation: 1,
-                  tooltip: 'New habit',
-                  onPressed: onCreateHabit,
-                  child: const Icon(Icons.add),
-                )
-              : null,
-          extendedRailLeading: isHealthy
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: AppButton(
-                    label: 'New habit',
-                    leadingIcon: Icons.add,
-                    variant: AppButtonVariant.primary,
-                    onPressed: onCreateHabit,
-                  ),
                 )
               : null,
         );

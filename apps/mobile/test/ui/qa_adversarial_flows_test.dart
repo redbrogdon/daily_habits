@@ -1066,7 +1066,7 @@ void main() {
 
         await tester.tap(find.text('Today'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Create a habit'));
+        await tester.tap(find.byTooltip('New habit'));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byType(TextFormField).first,
