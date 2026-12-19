@@ -23,10 +23,13 @@
 ├── firebase.json        # Firebase Hosting config (SPA rewrites & cache headers)
 ├── apps/
 │   └── mobile/          # Flutter client (Android, iOS, macOS, Web)
-└── docs/
-    ├── design-system.md # Nordic Calm tokens, WCAG contrast & widget catalog
-    ├── PROGRESS.md      # Completed milestones and roadmap
-    └── specs/           # UX and technical specs for each feature
+├── docs/
+│   ├── ci-and-deployment.md # GCP WIF, IAM roles, secrets & provisioning guide
+│   ├── design-system.md # Nordic Calm tokens, WCAG contrast & widget catalog
+│   ├── PROGRESS.md      # Completed milestones and roadmap
+│   └── specs/           # UX and technical specs for each feature
+└── scripts/
+    └── provision-firebase-ci.sh # Idempotent GCP WIF/IAM & GitHub Actions setup
 ```
 
 ## Getting Started
@@ -108,7 +111,9 @@ cd ../..
 npx -y firebase-tools@latest deploy --only hosting
 ```
 
-**Automated Web CI Deployment:** The `deploy-web` job in `.github/workflows/deploy.yml` automatically builds the Flutter web release bundle and deploys it to Firebase Hosting when code is pushed to `deploy` (and can also be triggered manually on `deploy` via *Run workflow*). It authenticates using the same Google Cloud Workload Identity Federation variables (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, with the service account granted Firebase Hosting permissions on `daily-habits-97f8b`).
+**Automated Web CI Deployment:** The `deploy-web` job in `.github/workflows/deploy.yml` automatically builds the Flutter web release bundle and deploys it to Firebase Hosting when code is pushed to `deploy` (and can also be triggered manually on `deploy` via *Run workflow*). It authenticates using the same Google Cloud Workload Identity Federation variables (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, with the service account granted `roles/firebasehosting.admin` and `roles/firebaseappdistro.admin` on `daily-habits-97f8b`).
+
+See [docs/ci-and-deployment.md](docs/ci-and-deployment.md) for the full GCP WIF/IAM architecture, troubleshooting, and usage of the idempotent provisioning script (`./scripts/provision-firebase-ci.sh`).
 
 ## Verification & Testing
 
@@ -129,6 +134,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs formatting, static analysis, Fl
 
 Daily Habits uses a layered MVVM architecture (`ChangeNotifier` / `ValueNotifier`, `Command0` / `Command1`, `Result<T>`, `go_router`) with pure-Dart domain logic (`StreakCalculator`, `ReminderScheduleEngine`, `HabitValidator`) and stateful `Fake*` + `package:checks` tests.
 
+- [CI/CD & Firebase Deployment Infrastructure](docs/ci-and-deployment.md) — GitHub Actions workflows, GCP Workload Identity Federation (WIF), IAM roles, Android signing secrets, and the [`scripts/provision-firebase-ci.sh`](scripts/provision-firebase-ci.sh) provisioning script.
 - [Design System & Component Catalog](docs/design-system.md) — `Nordic Calm` tokens, Light/Dark WCAG 2.1 AA contrast table, reusable `lib/ui/core/ui/` widgets, and launcher/notification icons.
 - [Project Progress Ledger](docs/PROGRESS.md) — Milestone history (`M0`–`M7`) and future roadmap.
 - **Feature Specifications:**
