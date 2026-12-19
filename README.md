@@ -90,7 +90,7 @@ npx -y firebase-tools@latest appdistribution:distribute \
   --testers "tester@example.com"
 ```
 
-**Automated Android CI Distribution:** `.github/workflows/distribute-android.yml` automatically builds a signed release APK and uploads it to Firebase App Distribution after `CI` succeeds on `main` (and can also be triggered manually on `main` via *Run workflow*). It authenticates to Google Cloud using Workload Identity Federation (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `FIREBASE_ANDROID_APP_ID` repository variables) and signs the APK using the `ANDROID_KEYSTORE_*` repository secrets. Optionally set the `FIREBASE_TESTER_GROUPS` repository variable (e.g., `testers`) to automatically notify a Firebase tester group on every upload.
+**Automated Android CI Distribution:** The `distribute-android` job in `.github/workflows/deploy.yml` automatically builds a signed release APK and uploads it to Firebase App Distribution when code is pushed to `deploy` (and can also be triggered manually on `deploy` via *Run workflow*). It authenticates to Google Cloud using Workload Identity Federation (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `FIREBASE_ANDROID_APP_ID` repository variables) and signs the APK using the `ANDROID_KEYSTORE_*` repository secrets. Optionally set the `FIREBASE_TESTER_GROUPS` repository variable (e.g., `testers`) to automatically notify a Firebase tester group on every upload.
 
 ### Hosting the Web Version on Firebase Hosting
 
@@ -108,7 +108,7 @@ cd ../..
 npx -y firebase-tools@latest deploy --only hosting
 ```
 
-**Automated Web CI Deployment:** `.github/workflows/deploy-web.yml` automatically builds the Flutter web release bundle and deploys it to Firebase Hosting after `CI` succeeds on `main` (and can also be triggered manually on `main` via *Run workflow*). It authenticates using the same Google Cloud Workload Identity Federation variables (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, with the service account granted Firebase Hosting permissions on `daily-habits-97f8b`).
+**Automated Web CI Deployment:** The `deploy-web` job in `.github/workflows/deploy.yml` automatically builds the Flutter web release bundle and deploys it to Firebase Hosting when code is pushed to `deploy` (and can also be triggered manually on `deploy` via *Run workflow*). It authenticates using the same Google Cloud Workload Identity Federation variables (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, with the service account granted Firebase Hosting permissions on `daily-habits-97f8b`).
 
 ## Verification & Testing
 
