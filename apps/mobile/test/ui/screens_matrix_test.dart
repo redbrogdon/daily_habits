@@ -304,6 +304,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         check(find.text('No active habits').evaluate()).isNotEmpty;
+        check(find.text('Create a habit').evaluate()).isEmpty;
+        check(find.textContaining('top right').evaluate()).isNotEmpty;
         await tester.tap(find.text('View archived habits'));
         await tester.pumpAndSettle();
         check(viewedArchived).isTrue;
@@ -348,6 +350,8 @@ void main() {
         await tester.tap(find.text('Reset local data').last);
         await tester.pumpAndSettle();
         check(find.text('Start your daily rhythm').evaluate()).isNotEmpty;
+        check(find.text('Create a habit').evaluate()).isEmpty;
+        check(find.textContaining('top right').evaluate()).isNotEmpty;
       },
     );
   });

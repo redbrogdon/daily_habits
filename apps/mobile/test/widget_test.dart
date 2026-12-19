@@ -29,14 +29,29 @@ void main() {
             clock: () => DateTime(2026, 6, 15, 9, 0),
             themeMode: themeMode,
           ),
-          verifyVariant: (WidgetTester tester, ScreenViewportVariant _) async {
-            check(find.text('Today').evaluate()).isNotEmpty;
-            check(find.text('Start your daily rhythm').evaluate()).isNotEmpty;
-            check(find.text('Create a habit').evaluate()).isNotEmpty;
-            // Locked Gate 2 decision: zero starter suggestion chips.
-            check(find.text('Drink water').evaluate()).isEmpty;
-            check(find.text('Morning walk').evaluate()).isEmpty;
-          },
+          verifyVariant:
+              (WidgetTester tester, ScreenViewportVariant variant) async {
+                check(find.text('Today').evaluate()).isNotEmpty;
+                check(find.text('Start your daily rhythm').evaluate())
+                    .isNotEmpty;
+                check(find.textContaining('top right').evaluate()).isNotEmpty;
+                check(find.text('Create a habit').evaluate()).isEmpty;
+                final bool expectsLabeledAppBarButton =
+                    variant.logicalSize.width >= 600 &&
+                    variant.textScaleFactor == 1.0;
+                if (expectsLabeledAppBarButton) {
+                  check(find.text('New habit').evaluate().length).equals(1);
+                  check(find.byTooltip('New habit').evaluate()).isEmpty;
+                } else {
+                  check(find.byTooltip('New habit').evaluate().length)
+                      .equals(1);
+                  check(find.text('New habit').evaluate()).isEmpty;
+                }
+                check(find.byType(FloatingActionButton).evaluate()).isEmpty;
+                // Locked Gate 2 decision: zero starter suggestion chips.
+                check(find.text('Drink water').evaluate()).isEmpty;
+                check(find.text('Morning walk').evaluate()).isEmpty;
+              },
         );
       },
     );
@@ -66,8 +81,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Tap Create a habit -> opens blank /habits/new form.
-        await tester.tap(find.text('Create a habit'));
+        // Tap top-right New habit button -> opens blank /habits/new form.
+        await tester.tap(find.byTooltip('New habit'));
         await tester.pumpAndSettle();
         check(find.text('New habit').evaluate()).isNotEmpty;
 

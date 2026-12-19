@@ -198,7 +198,7 @@ final class const TodayScreen({
             final bool isStorageReady = viewModel.health is StorageHealthReady;
             final bool showReorderToggle =
                 isStorageReady && viewModel.canReorderScheduledToday;
-            final bool showAppBarNewButton =
+            final bool showExpandedNewButton =
                 isStorageReady && viewportWidth >= 600 && scaledFont < 22;
 
             return Scaffold(
@@ -219,13 +219,23 @@ final class const TodayScreen({
                       isSelected: viewModel.isReorderControlsVisible,
                       onPressed: viewModel.toggleReorderControls,
                     ),
-                  if (showAppBarNewButton)
+                  if (showExpandedNewButton)
                     Padding(
                       padding: const EdgeInsets.only(right: 12),
                       child: AppButton(
                         label: 'New habit',
                         leadingIcon: Icons.add,
                         variant: AppButtonVariant.primary,
+                        onPressed: onCreateHabit,
+                      ),
+                    )
+                  else if (isStorageReady)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: AppIconButton(
+                        icon: Icons.add,
+                        tooltip: 'New habit',
+                        bordered: true,
                         onPressed: onCreateHabit,
                       ),
                     ),
@@ -236,7 +246,6 @@ final class const TodayScreen({
                 child: _TodayBody(
                   viewModel: viewModel,
                   viewportWidth: viewportWidth,
-                  onCreateHabit: onCreateHabit,
                   onOpenHabitDetail: onOpenHabitDetail,
                   onViewArchivedHabits: onViewArchivedHabits,
                   onToggleItem: (TodayHabitItem item) =>
@@ -295,7 +304,6 @@ final class const _TodayAppBarTitle({required final String formattedDate})
 final class const _TodayBody({
   required final TodayViewModel viewModel,
   required final double viewportWidth,
-  required final VoidCallback onCreateHabit,
   required final ValueChanged<String> onOpenHabitDetail,
   required final VoidCallback onViewArchivedHabits,
   required final ValueChanged<TodayHabitItem> onToggleItem,
@@ -340,7 +348,7 @@ final class const _TodayBody({
       );
     }
 
-    // First-run empty state: NO starter suggestion chips; single Create CTA.
+    // First-run empty state: NO starter suggestion chips; direct to AppBar CTA.
     if (viewModel.activeHabits.isEmpty && viewModel.archivedHabits.isEmpty) {
       return Center(
         child: SingleChildScrollView(
@@ -350,14 +358,13 @@ final class const _TodayBody({
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
-            child: AppEmptyStateCard(
+            child: const AppEmptyStateCard(
               icon: Icons.wb_sunny_outlined,
               title: 'Start your daily rhythm',
               description:
-                  'Create a simple habit to check off each day and watch your '
+                  'Use the New habit button at the top right to create a '
+                  'simple habit to check off each day and watch your '
                   'consistency grow.',
-              actionLabel: 'Create a habit',
-              onAction: onCreateHabit,
             ),
           ),
         ),
@@ -378,14 +385,12 @@ final class const _TodayBody({
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                AppEmptyStateCard(
+                const AppEmptyStateCard(
                   icon: Icons.inventory_2_outlined,
                   title: 'No active habits',
                   description:
-                      'Your habits are currently archived. Create a new habit '
-                      'or restore one from Settings.',
-                  actionLabel: 'Create a habit',
-                  onAction: onCreateHabit,
+                      'Your habits are currently archived. Use the New habit '
+                      'button at the top right, or restore one from Settings.',
                 ),
                 SizedBox(height: tokens.spacingUnit * 1.25),
                 Center(
